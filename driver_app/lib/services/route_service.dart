@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
+import '../models/ride.dart';
 import '../models/route_model.dart';
 import 'api_service.dart';
 
@@ -12,6 +14,8 @@ class RouteService {
     required double destinationLat,
     required double destinationLng,
     required int totalSeats,
+    String originAddress = '',
+    String destinationAddress = '',
   }) async {
     final response = await ApiService.post(
       ApiConfig.createRoute,
@@ -21,62 +25,140 @@ class RouteService {
         'destinationLat': destinationLat,
         'destinationLng': destinationLng,
         'totalSeats': totalSeats,
+        'originAddress': originAddress,
+        'destinationAddress': destinationAddress,
       },
     );
-    if (response.statusCode == 200) {
+    if (response.statusCode == 200 || response.statusCode == 201) {
       return RouteModel.fromJson(jsonDecode(response.body));
     }
     return null;
   }
 
-  /// Update the driver's current location on a route.
-  static Future<bool> updateLocation(int routeId, double lat, double lng) async {
-    final response = await ApiService.patch(
-      ApiConfig.updateRouteLocation(routeId),
-      body: {'lat': lat, 'lng': lng},
-    );
-    return response.statusCode == 200;
+  /// Fetch all routes for the current driver.
+  static Future<List<RouteModel>> getMyRoutes() async {
+    try {
+      final response = await ApiService.get(ApiConfig.myRoutes);
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        return data.map((e) => RouteModel.fromJson(e)).toList();
+      }
+    } catch (_) {}
+    return [];
   }
 
-  /// Add a pickup/drop stop to a route.
-  static Future<RouteModel?> addStop({
-    required int routeId,
-    required double lat,
-    required double lng,
-    required String type, // PICKUP or DROP
-    required int sequenceOrder,
-  }) async {
-    final response = await ApiService.patch(
-      ApiConfig.addRouteStop(routeId),
-      body: {
-        'lat': lat,
-        'lng': lng,
-        'type': type,
-        'sequenceOrder': sequenceOrder,
-      },
-    );
-    if (response.statusCode == 200) {
-      return RouteModel.fromJson(jsonDecode(response.body));
+  /// Cancel a route (before ride starts).
+  static Future<bool> cancelRoute(int routeId) async {
+    try {
+      final response = await ApiService.delete('/api/routes/$routeId/cancel');
+      return response.statusCode == 200 || response.statusCode == 204;
+    } catch (_) {
+      return false;
     }
-    return null;
   }
 
-  /// Mark a route as completed.
+  /// Complete a route.
   static Future<RouteModel?> completeRoute(int routeId) async {
-    final response = await ApiService.patch(
-      ApiConfig.completeRoute(routeId),
-    );
-    if (response.statusCode == 200) {
-      return RouteModel.fromJson(jsonDecode(response.body));
-    }
+    try {
+      final response = await ApiService.patch('/api/routes/$routeId/complete');
+      if (response.statusCode == 200) {
+        return RouteModel.fromJson(jsonDecode(response.body));
+      }
+    } catch (_) {}
     return null;
   }
 
-  /// Confirm cash payment received from a passenger.
+  /// Get passengers for an active ride.
+  static Future<List<RidePassenger>> getRidePassengers(int rideId) async {
+    try {
+      final response = await ApiService.get('/api/rides/$rideId/passengers');
+      if (response.statusCode == 200) {
+        final List data = jsonDecode(response.body);
+        return data.map((e) => RidePassenger.fromJson(e)).toList();
+      }
+    } catch (_) {}
+    return [];
+  }
+
+  /// Accept a passenger's ride request.
+  static Future<bool> acceptPassengerRequest(int rideId, int requestId) async {
+    try {
+      final response = await ApiService.post(
+        '/api/rides/$rideId/requests/$requestId/accept',
+        body: {},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Start the ride (signals all confirmed passengers).
+  static Future<bool> startRide(int rideId) async {
+    try {
+      final response = await ApiService.post(
+        '/api/rides/$rideId/start',
+        body: {},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Drop off a specific passenger.
+  static Future<bool> dropPassenger(int rideId, int passengerId) async {
+    try {
+      final response = await ApiService.post(
+        '/api/rides/$rideId/passengers/$passengerId/drop',
+        body: {},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Confirm cash payment for a passenger.
   static Future<bool> confirmCashPayment(int rideId, int passengerId) async {
-    final response = await ApiService.post(
-      ApiConfig.confirmCashPayment(rideId, passengerId),
-    );
-    return response.statusCode == 200;
+    try {
+      final response = await ApiService.post(
+        '/api/rides/$rideId/passengers/$passengerId/confirm-cash',
+        body: {},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Push a live location update to the backend.
+  static Future<void> updateLocation(int routeId, double lat, double lng) async {
+    try {
+      await ApiService.patch(
+        '/api/routes/$routeId/update-location',
+        body: {'latitude': lat, 'longitude': lng},
+      );
+    } catch (_) {}
+  }
+
+  /// Reverse geocode a lat/lng to a human-readable address using Mapbox.
+  static Future<String> reverseGeocode(double lat, double lng) async {
+    try {
+      final url = Uri.parse(
+        'https://api.mapbox.com/geocoding/v5/mapbox.places/$lng,$lat.json'
+        '?access_token=${ApiConfig.mapboxToken}&limit=1',
+      );
+      final resp = await http.get(url);
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final features = data['features'] as List?;
+        if (features != null && features.isNotEmpty) {
+          return features[0]['place_name'] as String? ??
+              '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
+        }
+      }
+    } catch (_) {}
+    return '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
   }
 }

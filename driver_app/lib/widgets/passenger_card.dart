@@ -9,6 +9,7 @@ class PassengerCard extends StatelessWidget {
   final String? dropLocation;
   final String status;
   final VoidCallback? onConfirmCash;
+  final VoidCallback? onDropPassenger;
 
   const PassengerCard({
     super.key,
@@ -18,29 +19,36 @@ class PassengerCard extends StatelessWidget {
     this.dropLocation,
     required this.status,
     this.onConfirmCash,
+    this.onDropPassenger,
   });
 
   Color get _statusColor {
     switch (status) {
-      case 'PICKED_UP':
+      case 'CONFIRMED':
         return DriverTheme.online;
-      case 'DROPPED_OFF':
+      case 'DROPPED':
         return DriverTheme.accent;
-      default:
+      case 'PENDING':
         return DriverTheme.warning;
+      default:
+        return DriverTheme.textSecondary;
     }
   }
 
   String get _statusLabel {
     switch (status) {
-      case 'PICKED_UP':
-        return 'Picked up';
-      case 'DROPPED_OFF':
+      case 'CONFIRMED':
+        return 'On board';
+      case 'DROPPED':
         return 'Dropped off';
+      case 'PENDING':
+        return 'Pending';
       default:
-        return 'Waiting';
+        return status;
     }
   }
+
+  bool get _isDroppable => status == 'CONFIRMED';
 
   @override
   Widget build(BuildContext context) {
@@ -53,7 +61,7 @@ class PassengerCard extends StatelessWidget {
         border: Border.all(color: Colors.grey.shade200),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -66,7 +74,7 @@ class PassengerCard extends StatelessWidget {
             children: [
               CircleAvatar(
                 radius: 18,
-                backgroundColor: DriverTheme.accent.withOpacity(0.12),
+                backgroundColor: DriverTheme.accent.withValues(alpha: 0.12),
                 child: Icon(
                   Icons.person,
                   color: DriverTheme.accent,
@@ -92,7 +100,7 @@ class PassengerCard extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
-                  color: _statusColor.withOpacity(0.12),
+                  color: _statusColor.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
@@ -121,22 +129,43 @@ class PassengerCard extends StatelessWidget {
                 DriverTheme.offline,
               ),
           ],
-          if (onConfirmCash != null && status != 'DROPPED_OFF') ...[
+          if (_isDroppable || onConfirmCash != null && status != 'DROPPED') ...[
             const SizedBox(height: 10),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: onConfirmCash,
-                icon: const Icon(Icons.payments, size: 18),
-                label: const Text('Confirm Cash'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: DriverTheme.online,
-                  side: const BorderSide(color: DriverTheme.online),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
+            Row(
+              children: [
+                if (_isDroppable && onDropPassenger != null)
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: onDropPassenger,
+                      icon: const Icon(Icons.where_to_vote, size: 18),
+                      label: const Text('Drop Off'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: DriverTheme.accent,
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
-              ),
+                if (_isDroppable && onDropPassenger != null && onConfirmCash != null)
+                  const SizedBox(width: 8),
+                if (onConfirmCash != null && status != 'DROPPED')
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: onConfirmCash,
+                      icon: const Icon(Icons.payments, size: 18),
+                      label: const Text('Cash'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: DriverTheme.online,
+                        side: const BorderSide(color: DriverTheme.online),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ],
         ],

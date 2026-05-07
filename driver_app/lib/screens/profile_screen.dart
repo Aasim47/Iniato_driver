@@ -27,6 +27,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final phoneController = TextEditingController();
   final vehicleController = TextEditingController();
   final licenseController = TextEditingController();
+  String _vehicleType = 'AUTO_RICKSHAW';
+
+  static const _vehicleTypes = [
+    'AUTO_RICKSHAW',
+    'BIKE',
+    'CAR',
+    'MINI_TRUCK',
+  ];
 
   @override
   void initState() {
@@ -45,6 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           phoneController.text = profile.phoneNumber;
           vehicleController.text = profile.vehicleRegistration;
           licenseController.text = profile.licenseNumber;
+          _vehicleType = profile.vehicleType;
         });
       }
     } catch (_) {}
@@ -59,6 +68,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         phoneNumber: phoneController.text.trim(),
         vehicleRegistration: vehicleController.text.trim(),
         licenseNumber: licenseController.text.trim(),
+        vehicleType: _vehicleType,
       );
       if (mounted && updated != null) {
         setState(() {
@@ -159,7 +169,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       children: [
                         CircleAvatar(
                           radius: 40,
-                          backgroundColor: Colors.white.withOpacity(0.2),
+                          backgroundColor: Colors.white.withValues(alpha: 0.2),
                           child: const Icon(
                             Icons.person,
                             size: 40,
@@ -179,7 +189,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         Text(
                           _profile?.email ?? '',
                           style: TextStyle(
-                            color: Colors.white.withOpacity(0.7),
+                            color: Colors.white.withValues(alpha: 0.7),
                             fontSize: 14,
                           ),
                         ),
@@ -220,23 +230,54 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       label: 'License Number',
                       icon: Icons.badge,
                     ),
+                    const SizedBox(height: 16),
+                    // ─── Vehicle Type Dropdown ───
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
+                        border: Border.all(color: Colors.grey.shade300),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.two_wheeler, color: DriverTheme.accent, size: 20),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: _vehicleType,
+                                isExpanded: true,
+                                items: _vehicleTypes.map((t) => DropdownMenuItem(
+                                  value: t,
+                                  child: Text(
+                                    t.replaceAll('_', ' '),
+                                    style: DriverTheme.body,
+                                  ),
+                                )).toList(),
+                                onChanged: (v) {
+                                  if (v != null) setState(() => _vehicleType = v);
+                                },
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 24),
                     Row(
                       children: [
                         Expanded(
                           child: IniatoButton(
                             label: 'Cancel',
-                            isOutlined: true,
+                            outlined: true,
                             onPressed: () {
                               setState(() => _isEditing = false);
-                              // Reset fields
                               nameController.text = _profile?.fullName ?? '';
-                              phoneController.text =
-                                  _profile?.phoneNumber ?? '';
-                              vehicleController.text =
-                                  _profile?.vehicleRegistration ?? '';
-                              licenseController.text =
-                                  _profile?.licenseNumber ?? '';
+                              phoneController.text = _profile?.phoneNumber ?? '';
+                              vehicleController.text = _profile?.vehicleRegistration ?? '';
+                              licenseController.text = _profile?.licenseNumber ?? '';
+                              _vehicleType = _profile?.vehicleType ?? 'AUTO_RICKSHAW';
                             },
                           ),
                         ),
@@ -254,10 +295,62 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   ] else ...[
                     _buildInfoTile(Icons.phone, 'Phone',
                         _profile?.phoneNumber ?? ''),
-                    _buildInfoTile(Icons.directions_car, 'Vehicle',
+                    _buildInfoTile(Icons.two_wheeler, 'Vehicle Type',
+                        (_profile?.vehicleType ?? 'AUTO_RICKSHAW').replaceAll('_', ' ')),
+                    _buildInfoTile(Icons.directions_car, 'Vehicle Reg.',
                         _profile?.vehicleRegistration ?? ''),
                     _buildInfoTile(Icons.badge, 'License',
                         _profile?.licenseNumber ?? ''),
+                    // ─── Rating ───
+                    if ((_profile?.ratingCount ?? 0) > 0)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.04),
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ],
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 40, height: 40,
+                              decoration: BoxDecoration(
+                                color: Colors.amber.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(Icons.star, color: Colors.amber, size: 22),
+                            ),
+                            const SizedBox(width: 14),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('Rating', style: DriverTheme.caption.copyWith(fontSize: 12)),
+                                const SizedBox(height: 2),
+                                Row(
+                                  children: [
+                                    Text(
+                                      (_profile!.averageRating).toStringAsFixed(1),
+                                      style: DriverTheme.body.copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Text(
+                                      '(${_profile!.ratingCount} reviews)',
+                                      style: DriverTheme.caption.copyWith(fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                   const SizedBox(height: 32),
 
@@ -265,7 +358,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                   IniatoButton(
                     label: 'Logout',
                     onPressed: _logout,
-                    isOutlined: true,
+                    outlined: true,
                     color: DriverTheme.error,
                     icon: Icons.logout,
                   ),
@@ -284,7 +377,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.04),
+            color: Colors.black.withValues(alpha: 0.04),
             blurRadius: 8,
             offset: const Offset(0, 2),
           ),
@@ -296,7 +389,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             width: 40,
             height: 40,
             decoration: BoxDecoration(
-              color: DriverTheme.accent.withOpacity(0.08),
+              color: DriverTheme.accent.withValues(alpha: 0.08),
               borderRadius: BorderRadius.circular(10),
             ),
             child: Icon(icon, color: DriverTheme.accent, size: 20),

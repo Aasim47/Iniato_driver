@@ -129,7 +129,7 @@ class _OtpScreenState extends State<OtpScreen> {
                     width: 56,
                     height: 56,
                     decoration: BoxDecoration(
-                      color: DriverTheme.accent.withOpacity(0.1),
+                      color: DriverTheme.accent.withValues(alpha: 0.1),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
@@ -176,11 +176,11 @@ class _OtpScreenState extends State<OtpScreen> {
                           decoration: InputDecoration(
                             counterText: '',
                             filled: true,
-                            fillColor: DriverTheme.accent.withOpacity(0.06),
+                            fillColor: DriverTheme.accent.withValues(alpha: 0.06),
                             enabledBorder: OutlineInputBorder(
                               borderRadius: BorderRadius.circular(12),
                               borderSide: BorderSide(
-                                color: DriverTheme.accent.withOpacity(0.3),
+                                color: DriverTheme.accent.withValues(alpha: 0.3),
                               ),
                             ),
                             focusedBorder: OutlineInputBorder(

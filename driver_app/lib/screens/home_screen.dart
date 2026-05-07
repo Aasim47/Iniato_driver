@@ -148,7 +148,7 @@ class _HomeScreenState extends State<HomeScreen> {
         builder: (_) => CreateRouteScreen(
           currentLat: _currentPosition!.latitude,
           currentLng: _currentPosition!.longitude,
-          driverId: _profile?.driverId,
+          driverId: _profile?.userId,
         ),
       ),
     );
@@ -162,11 +162,11 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (kIsWeb) {
-      return const Scaffold(
-        body: Center(child: Text('Please run on Android or iOS')),
-      );
-    }
+    // if (kIsWeb) {
+    //   return const Scaffold(
+    //     body: Center(child: Text('Please run on Android or iOS')),
+    //   );
+    // }
 
     return Scaffold(
       body: Stack(
@@ -232,7 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       const BorderRadius.vertical(top: Radius.circular(24)),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withOpacity(0.08),
+                      color: Colors.black.withValues(alpha: 0.08),
                       blurRadius: 20,
                       offset: const Offset(0, -4),
                     ),
@@ -280,7 +280,7 @@ class _HomeScreenState extends State<HomeScreen> {
                           width: 48,
                           height: 48,
                           decoration: BoxDecoration(
-                            color: DriverTheme.accent.withOpacity(0.1),
+                            color: DriverTheme.accent.withValues(alpha: 0.1),
                             borderRadius: BorderRadius.circular(14),
                           ),
                           child: Icon(
@@ -351,7 +351,7 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Container(
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: color.withOpacity(0.06),
+          color: color.withValues(alpha: 0.06),
           borderRadius: BorderRadius.circular(14),
         ),
         child: Column(

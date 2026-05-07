@@ -101,6 +101,8 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         destinationLat: _destLat!,
         destinationLng: _destLng!,
         totalSeats: _totalSeats,
+        originAddress: _originLabel,
+        destinationAddress: _destLabel,
       );
       if (!mounted) return;
       if (route != null) {
@@ -142,9 +144,9 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
-                color: DriverTheme.accent.withOpacity(0.06),
+                color: DriverTheme.accent.withValues(alpha: 0.06),
                 borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-                border: Border.all(color: DriverTheme.accent.withOpacity(0.2)),
+                border: Border.all(color: DriverTheme.accent.withValues(alpha: 0.2)),
               ),
               child: Row(
                 children: [
@@ -220,7 +222,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: DriverTheme.online.withOpacity(0.06),
+                  color: DriverTheme.online.withValues(alpha: 0.06),
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: Row(
@@ -260,7 +262,7 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                   width: 64,
                   height: 64,
                   decoration: BoxDecoration(
-                    color: DriverTheme.accent.withOpacity(0.1),
+                    color: DriverTheme.accent.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Center(
@@ -311,10 +313,10 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         decoration: BoxDecoration(
           color: Colors.white,
           borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: DriverTheme.accent.withOpacity(0.3)),
+          border: Border.all(color: DriverTheme.accent.withValues(alpha: 0.3)),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withOpacity(0.05),
+              color: Colors.black.withValues(alpha: 0.05),
               blurRadius: 8,
               offset: const Offset(0, 2),
             ),

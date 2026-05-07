@@ -3,13 +3,17 @@ class RouteModel {
   final int routeId;
   final int? rideId;
   final String? driverPhone;
-  final String status; // ACTIVE, COMPLETED, CANCELLED
+  final String status;
   final double originLat;
   final double originLng;
   final double destinationLat;
   final double destinationLng;
+  final String? originAddress;
+  final String? destinationAddress;
   final int totalSeats;
   final int availableSeats;
+  final DateTime? completedAt;
+  final double earnings;
 
   RouteModel({
     required this.routeId,
@@ -20,8 +24,12 @@ class RouteModel {
     required this.originLng,
     required this.destinationLat,
     required this.destinationLng,
+    this.originAddress,
+    this.destinationAddress,
     required this.totalSeats,
     required this.availableSeats,
+    this.completedAt,
+    this.earnings = 0.0,
   });
 
   factory RouteModel.fromJson(Map<String, dynamic> json) {
@@ -34,8 +42,14 @@ class RouteModel {
       originLng: (json['originLng'] ?? 0).toDouble(),
       destinationLat: (json['destinationLat'] ?? 0).toDouble(),
       destinationLng: (json['destinationLng'] ?? 0).toDouble(),
+      originAddress: json['originAddress'] as String?,
+      destinationAddress: json['destinationAddress'] as String?,
       totalSeats: json['totalSeats'] ?? 0,
       availableSeats: json['availableSeats'] ?? 0,
+      completedAt: json['completedAt'] != null
+          ? DateTime.tryParse(json['completedAt'])
+          : null,
+      earnings: (json['earnings'] ?? 0).toDouble(),
     );
   }
 
@@ -44,14 +58,12 @@ class RouteModel {
 
   String get statusLabel {
     switch (status) {
-      case 'ACTIVE':
-        return 'Active';
-      case 'COMPLETED':
-        return 'Completed';
-      case 'CANCELLED':
-        return 'Cancelled';
-      default:
-        return status;
+      case 'ACTIVE':    return 'Active';
+      case 'COMPLETED': return 'Completed';
+      case 'CANCELLED': return 'Cancelled';
+      default:          return status;
     }
   }
+
 }
+

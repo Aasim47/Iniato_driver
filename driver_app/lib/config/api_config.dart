@@ -5,10 +5,10 @@ class ApiConfig {
   // Emulator : 'http://10.0.2.2:8081'
   // Real device : 'http://192.168.31.119:8081'
   // Windows desktop : 'http://localhost:8081'
-  static const String baseUrl = 'http://192.168.33.99:8081';
+  static const String baseUrl = 'http://192.168.33.118:8081';
 
   // WebSocket (STOMP over SockJS)
-  static const String wsUrl = 'ws://192.168.33.99:8081/ws/driver-location';
+  static const String wsUrl = 'http://192.168.33.118:8081/ws/driver-location';
 
   // Mapbox
   static const String mapboxToken =
@@ -25,6 +25,7 @@ class ApiConfig {
   static const String loginSendOtp = '/api/auth/login/send-otp';
   static const String loginVerifyOtp = '/api/auth/login/verify-otp';
   static const String logout = '/api/auth/logout';
+  static const String refreshToken = '/api/auth/refresh';
 
   // ─── Driver Profile ────────────────────────────────────────────────────
   static const String driverProfile = '/api/driver/profile';
@@ -32,11 +33,25 @@ class ApiConfig {
 
   // ─── Routes ─────────────────────────────────────────────────────────────
   static const String createRoute = '/api/routes';
+  static const String myRoutes = '/api/routes/my';
   static String updateRouteLocation(int routeId) =>
       '/api/routes/$routeId/update-location';
   static String addRouteStop(int routeId) => '/api/routes/$routeId/add-stop';
   static String completeRoute(int routeId) =>
       '/api/routes/$routeId/complete';
+  static String cancelRoute(int routeId) =>
+      '/api/routes/$routeId/cancel';
+
+  // ─── Rides ──────────────────────────────────────────────────────────────
+  static String startRide(int rideId) => '/api/rides/$rideId/start';
+  static String pendingPassengerRequests(int rideId) =>
+      '/api/rides/$rideId/requests';
+  static String acceptPassengerRequest(int rideId, int requestId) =>
+      '/api/rides/$rideId/requests/$requestId/accept';
+  static String ridePassengers(int rideId) =>
+      '/api/rides/$rideId/passengers';
+  static String dropPassenger(int rideId, int passengerId) =>
+      '/api/rides/$rideId/passengers/$passengerId/drop';
 
   // ─── Payments ───────────────────────────────────────────────────────────
   static String confirmCashPayment(int rideId, int passengerId) =>

@@ -114,7 +114,7 @@ class _SignupScreenState extends State<SignupScreen> {
                       width: 64,
                       height: 64,
                       decoration: BoxDecoration(
-                        color: DriverTheme.accent.withOpacity(0.1),
+                        color: DriverTheme.accent.withValues(alpha: 0.1),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(

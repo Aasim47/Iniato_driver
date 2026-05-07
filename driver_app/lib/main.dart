@@ -25,16 +25,17 @@ class IniatoDriverApp extends StatelessWidget {
       title: 'Iniato Driver',
       debugShowCheckedModeBanner: false,
       theme: DriverTheme.themeData,
-      home: kIsWeb
-          ? const Scaffold(
-              body: Center(
-                child: Text(
-                  'Please run on Android or iOS',
-                  style: TextStyle(fontSize: 18),
-                ),
-              ),
-            )
-          : const SplashScreen(),
+      // home: kIsWeb
+      //     ? const Scaffold(
+      //         body: Center(
+      //           child: Text(
+      //             'Please run on Android or iOS',
+      //             style: TextStyle(fontSize: 18),
+      //           ),
+      //         ),
+      //       )
+      //     : const SplashScreen(),
+      home: const SplashScreen(),
     );
   }
 }

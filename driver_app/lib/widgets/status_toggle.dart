@@ -34,7 +34,7 @@ class StatusToggle extends StatelessWidget {
           boxShadow: [
             BoxShadow(
               color: (isOnline ? DriverTheme.online : DriverTheme.offline)
-                  .withOpacity(0.35),
+                  .withValues(alpha: 0.35),
               blurRadius: 12,
               offset: const Offset(0, 4),
             ),
