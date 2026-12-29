@@ -2,16 +2,23 @@ import 'dart:async';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as gl;
-import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
-import '../config/theme.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import '../config/design_system.dart';
+import '../config/map_style.dart';
+import '../models/direct_ride.dart';
 import '../models/driver_profile.dart';
+import '../models/route_model.dart';
+import '../services/direct_ride_service.dart';
 import '../services/driver_service.dart';
 import '../services/location_service.dart';
+import '../services/route_service.dart';
+import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
 import '../widgets/status_toggle.dart';
 import 'create_route_screen.dart';
+import 'direct_ride_screen.dart';
 
-
-/// Driver dashboard — map, online/offline toggle, start route button.
+/// Driver dashboard — Concept C (03-rides-and-driver.png right).
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
 
@@ -20,7 +27,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  MapboxMap? _mapController;
+  GoogleMapController? _mapController;
   final LocationService _locationService = LocationService();
   gl.Position? _currentPosition;
   DriverProfile? _profile;
@@ -28,11 +35,79 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _isTogglingStatus = false;
   bool _hasCenteredOnUser = false;
 
+  // Real today's stats
+  bool _statsLoaded = false;
+  bool _statsUnavailable = false;
+  double _todayEarnings = 0;
+  int _todayRoutesCount = 0;
+  int _todayPassengersCount = 0;
+
+  // Point-to-Point (Direct) ride requests
+  Timer? _directPollTimer;
+  List<DirectRide> _availableDirectRides = [];
+  bool _isActingOnDirect = false;
+
   @override
   void initState() {
     super.initState();
     _initLocation();
     _loadProfile();
+    _loadTodayStats();
+    _directPollTimer = Timer.periodic(
+      const Duration(seconds: 8),
+      (_) => _pollDirectRides(),
+    );
+  }
+
+  Future<void> _pollDirectRides() async {
+    if (!_isOnline || _currentPosition == null) {
+      if (_availableDirectRides.isNotEmpty && mounted) {
+        setState(() => _availableDirectRides = []);
+      }
+      return;
+    }
+    final rides = await DirectRideService.getAvailable(
+      _currentPosition!.latitude,
+      _currentPosition!.longitude,
+    );
+    if (mounted) {
+      setState(() => _availableDirectRides = rides);
+    }
+  }
+
+  Future<void> _acceptDirectRide(DirectRide ride) async {
+    setState(() => _isActingOnDirect = true);
+    try {
+      final accepted = await DirectRideService.accept(ride.id);
+      if (!mounted) return;
+      if (accepted != null) {
+        setState(
+          () => _availableDirectRides.removeWhere((r) => r.id == ride.id),
+        );
+        await Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DriverDirectRideScreen(ride: accepted),
+          ),
+        );
+        _loadTodayStats();
+        _pollDirectRides();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Ride is no longer available')),
+        );
+        _pollDirectRides();
+      }
+    } finally {
+      if (mounted) setState(() => _isActingOnDirect = false);
+    }
+  }
+
+  Future<void> _declineDirectRide(DirectRide ride) async {
+    await DirectRideService.decline(ride.id);
+    if (mounted) {
+      setState(() => _availableDirectRides.removeWhere((r) => r.id == ride.id));
+    }
   }
 
   Future<void> _loadProfile() async {
@@ -45,6 +120,72 @@ class _HomeScreenState extends State<HomeScreen> {
         });
       }
     } catch (_) {}
+  }
+
+  Future<void> _loadTodayStats() async {
+    try {
+      final results = await Future.wait([
+        RouteService.getMyRoutes(),
+        DirectRideService.getMyRides(),
+      ]);
+      final routes = results[0] as List<RouteModel>;
+      final directRides = results[1] as List<DirectRide>;
+
+      final now = DateTime.now();
+      bool isSameDay(DateTime? d) =>
+          d != null &&
+          d.year == now.year &&
+          d.month == now.month &&
+          d.day == now.day;
+
+      final todayRoutes = routes
+          .where(
+            (r) =>
+                r.status == 'COMPLETED' &&
+                isSameDay(r.completedAt ?? r.displayTime),
+          )
+          .toList();
+
+      final todayDirect = directRides
+          .where(
+            (d) =>
+                d.status == 'COMPLETED' &&
+                isSameDay(d.endTime ?? d.requestedTime),
+          )
+          .toList();
+
+      final routeEarnings =
+          todayRoutes.fold<double>(0.0, (s, r) => s + r.earnings);
+      final directEarnings = todayDirect.fold<double>(
+        0.0,
+        (s, d) => s + (d.estimatedFare ?? 0.0),
+      );
+      final routePassengers = todayRoutes.fold<int>(
+        0,
+        (s, r) => s + r.occupiedSeats.clamp(0, 10),
+      );
+      final directPassengers = todayDirect.fold<int>(
+        0,
+        (s, d) => s + d.passengerCount,
+      );
+
+      if (mounted) {
+        setState(() {
+          _todayEarnings = routeEarnings + directEarnings;
+          _todayRoutesCount = todayRoutes.length + todayDirect.length;
+          _todayPassengersCount = routePassengers + directPassengers;
+          _statsLoaded = true;
+          _statsUnavailable = false;
+        });
+      }
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _statsLoaded = true;
+          _statsUnavailable = true;
+        });
+      }
+    }
   }
 
   Future<void> _initLocation() async {
@@ -63,8 +204,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _toggleStatus(bool online) async {
     setState(() => _isTogglingStatus = true);
     try {
-      final updated =
-          await DriverService.updateStatus(online ? 'ONLINE' : 'OFFLINE');
+      final updated = await DriverService.updateStatus(
+        online ? 'ONLINE' : 'OFFLINE',
+      );
       if (mounted && updated != null) {
         setState(() {
           _profile = updated;
@@ -73,8 +215,11 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (e) {
       if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to update status')),
+          SnackBar(
+            content: Text(msg.isNotEmpty ? msg : 'Failed to update status'),
+          ),
         );
       }
     } finally {
@@ -82,39 +227,21 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  void _onMapCreated(MapboxMap controller) {
+  void _onMapCreated(GoogleMapController controller) {
     _mapController = controller;
-
-    // Enable the blue location puck (dot) with pulsing ring
-    _mapController?.location.updateSettings(
-      LocationComponentSettings(
-        enabled: true,
-        pulsingEnabled: true,
-        showAccuracyRing: true,
-      ),
-    );
-
-    // If we already have the user's position, fly to it now
     if (_currentPosition != null && !_hasCenteredOnUser) {
       _flyToUser(_currentPosition!);
     }
   }
 
-  /// Fly the map camera to the given position.
   void _flyToUser(gl.Position position) {
     if (_mapController == null) return;
     _hasCenteredOnUser = true;
-    _mapController!.flyTo(
-      CameraOptions(
-        center: Point(
-          coordinates: Position(
-            position.longitude,
-            position.latitude,
-          ),
-        ),
-        zoom: 15.0,
+    _mapController!.animateCamera(
+      CameraUpdate.newLatLngZoom(
+        LatLng(position.latitude, position.longitude),
+        15.0,
       ),
-      MapAnimationOptions(duration: 1500),
     );
   }
 
@@ -124,22 +251,21 @@ class _HomeScreenState extends State<HomeScreen> {
       if (mounted) setState(() => _currentPosition = pos);
       _flyToUser(pos);
     } else if (_currentPosition != null) {
-      // Fallback to last known position
       _flyToUser(_currentPosition!);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Location unavailable. Please check permissions.')),
-        );
-      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Location unavailable. Please check permissions.'),
+        ),
+      );
     }
   }
 
   void _navigateToCreateRoute() {
     if (_currentPosition == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Waiting for location...')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Waiting for location...')));
       return;
     }
     Navigator.push(
@@ -151,229 +277,410 @@ class _HomeScreenState extends State<HomeScreen> {
           driverId: _profile?.userId,
         ),
       ),
-    );
+    ).then((_) => _loadTodayStats());
   }
 
   @override
   void dispose() {
+    _directPollTimer?.cancel();
     _locationService.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    // if (kIsWeb) {
-    //   return const Scaffold(
-    //     body: Center(child: Text('Please run on Android or iOS')),
-    //   );
-    // }
-
     return Scaffold(
-      body: Stack(
+      backgroundColor: IniatoColors.background,
+      body: Column(
         children: [
-          // ─── Full-screen Map ───
-          MapWidget(
-            onMapCreated: _onMapCreated,
-            cameraOptions: _currentPosition != null
-                ? CameraOptions(
-                    center: Point(
-                      coordinates: Position(
-                        _currentPosition!.longitude,
-                        _currentPosition!.latitude,
-                      ),
-                    ),
-                    zoom: 15.0,
-                  )
-                : CameraOptions(
-                    // Default: center of India as fallback
-                    center: Point(
-                      coordinates: Position(78.9629, 20.5937),
-                    ),
-                    zoom: 5.0,
-                  ),
-          ),
-
-          // ─── Top Bar: Status Toggle ───
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 12,
-            left: 16,
-            right: 16,
+          // ─── White Header (03-rides-and-driver.png right) ───
+          Container(
+            color: Colors.white,
+            padding: EdgeInsets.fromLTRB(
+              16,
+              MediaQuery.paddingOf(context).top + 10,
+              16,
+              12,
+            ),
             child: Row(
               children: [
+                const IniatoLogo(height: 36),
+                Container(
+                  width: 1,
+                  height: 22,
+                  margin: const EdgeInsets.symmetric(horizontal: 12),
+                  color: IniatoColors.border,
+                ),
+                const Text('Driver', style: IniatoTypography.cardHeading),
+                const Spacer(),
                 StatusToggle(
                   isOnline: _isOnline,
                   isLoading: _isTogglingStatus,
                   onChanged: _toggleStatus,
                 ),
-                const Spacer(),
-                // Location button
-                FloatingActionButton.small(
-                  heroTag: 'location',
-                  backgroundColor: Colors.white,
-                  elevation: 4,
-                  onPressed: _centerOnUser,
-                  child:
-                      const Icon(Icons.my_location, color: DriverTheme.accent),
-                ),
               ],
             ),
           ),
 
-          // ─── Bottom Dashboard ───
-          DraggableScrollableSheet(
-            initialChildSize: 0.18,
-            minChildSize: 0.18,
-            maxChildSize: 0.40,
-            builder: (context, scrollController) {
-              return Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius:
-                      const BorderRadius.vertical(top: Radius.circular(24)),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.08),
-                      blurRadius: 20,
-                      offset: const Offset(0, -4),
-                    ),
-                  ],
+          // ─── Map + Floating Earnings Card + Bottom Sheet ───
+          Expanded(
+            child: Stack(
+              children: [
+                // Map
+                Positioned.fill(
+                  child: kIsWeb
+                      ? const IniatoOrganicMapFallback(
+                          showUserMarker: true,
+                          autoCount: 3,
+                        )
+                      : GoogleMap(
+                          style: iniatoGoogleMapStyle,
+                          initialCameraPosition: CameraPosition(
+                            target: _currentPosition != null
+                                ? LatLng(
+                                    _currentPosition!.latitude,
+                                    _currentPosition!.longitude,
+                                  )
+                                : const LatLng(12.3051, 76.6551),
+                            zoom: _currentPosition != null ? 15.0 : 5.0,
+                          ),
+                          myLocationEnabled: true,
+                          myLocationButtonEnabled: false,
+                          zoomControlsEnabled: false,
+                          mapToolbarEnabled: false,
+                          onMapCreated: _onMapCreated,
+                        ),
                 ),
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    // Drag handle
-                    Center(
-                      child: Container(
-                        width: 40,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
-                          borderRadius: BorderRadius.circular(2),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
 
-                    // Welcome + stats row
-                    Row(
+                // Floating White Earnings Summary Card
+                Positioned(
+                  top: 14,
+                  left: 16,
+                  right: 16,
+                  child: _IniatoEarningsSummaryCard(
+                    loaded: _statsLoaded,
+                    unavailable: _statsUnavailable,
+                    earnings: _todayEarnings,
+                    routesCount: _todayRoutesCount,
+                    passengersCount: _todayPassengersCount,
+                  ),
+                ),
+
+                // Incoming Point-to-Point Ride Request Card
+                if (_isOnline && _availableDirectRides.isNotEmpty)
+                  Positioned(
+                    top: 118,
+                    left: 16,
+                    right: 16,
+                    child: _DirectRideRequestCard(
+                      ride: _availableDirectRides.first,
+                      isBusy: _isActingOnDirect,
+                      onAccept: () =>
+                          _acceptDirectRide(_availableDirectRides.first),
+                      onDecline: () =>
+                          _declineDirectRide(_availableDirectRides.first),
+                    ),
+                  ),
+
+                // Recenter button
+                Positioned(
+                  right: 16,
+                  bottom: 185,
+                  child: IniatoMapRecenterButton(onPressed: _centerOnUser),
+                ),
+
+                // Bottom Rounded Action Sheet
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: IniatoBottomSheet(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Hello, ${_profile?.fullName ?? 'Driver'}',
-                                style: DriverTheme.subheading,
-                              ),
-                              const SizedBox(height: 4),
-                              Text(
-                                _isOnline
-                                    ? 'You are online and visible to riders'
-                                    : 'Go online to start accepting rides',
-                                style: DriverTheme.caption,
-                              ),
-                            ],
-                          ),
+                        const Text(
+                          'Ready for your next route?',
+                          style: IniatoTypography.screenHeading,
                         ),
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: DriverTheme.accent.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(
-                            _isOnline
-                                ? Icons.directions_car
-                                : Icons.directions_car_outlined,
-                            color: DriverTheme.accent,
-                          ),
+                        const SizedBox(height: 16),
+                        IniatoButton(
+                          label: 'Start new route',
+                          icon: Icons.add_rounded,
+                          onPressed: _navigateToCreateRoute,
+                          height: 56,
                         ),
                       ],
                     ),
-                    const SizedBox(height: 20),
-
-                    // Quick stats
-                    Row(
-                      children: [
-                        _buildStat(
-                          Icons.route,
-                          '0',
-                          'Today\'s Routes',
-                          DriverTheme.accent,
-                        ),
-                        const SizedBox(width: 12),
-                        _buildStat(
-                          Icons.people,
-                          '0',
-                          'Passengers',
-                          DriverTheme.online,
-                        ),
-                        const SizedBox(width: 12),
-                        _buildStat(
-                          Icons.currency_rupee,
-                          '₹0',
-                          'Earnings',
-                          DriverTheme.earnings,
-                        ),
-                      ],
-                    ),
-                  ],
+                  ),
                 ),
-              );
-            },
-          ),
-
-          // ─── Start Route FAB ───
-          if (_isOnline)
-            Positioned(
-              right: 16,
-              bottom: 160,
-              child: FloatingActionButton.extended(
-                heroTag: 'create_route',
-                onPressed: _navigateToCreateRoute,
-                backgroundColor: DriverTheme.accent,
-                icon: const Icon(Icons.add_road),
-                label: const Text(
-                  'Start Route',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
+              ],
             ),
+          ),
         ],
       ),
     );
   }
+}
 
-  Widget _buildStat(IconData icon, String value, String label, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.06),
-          borderRadius: BorderRadius.circular(14),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 22),
-            const SizedBox(height: 6),
-            Text(
-              value,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w700,
-                color: color,
+class _IniatoEarningsSummaryCard extends StatelessWidget {
+  final bool loaded;
+  final bool unavailable;
+  final double earnings;
+  final int routesCount;
+  final int passengersCount;
+
+  const _IniatoEarningsSummaryCard({
+    required this.loaded,
+    required this.unavailable,
+    required this.earnings,
+    required this.routesCount,
+    required this.passengersCount,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(IniatoRadius.card),
+        boxShadow: IniatoShadows.floating,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.monetization_on_outlined,
+                      size: 18,
+                      color: IniatoColors.primaryGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        "Today's earnings",
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IniatoTypography.caption.copyWith(
+                          color: IniatoColors.textPrimary,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  !loaded
+                      ? 'Loading...'
+                      : unavailable
+                      ? 'Unavailable'
+                      : '₹${earnings.toStringAsFixed(0)}',
+                  style: unavailable
+                      ? IniatoTypography.cardHeading.copyWith(
+                          color: IniatoColors.textSecondary,
+                        )
+                      : IniatoTypography.fareLarge,
+                ),
+              ],
+            ),
+          ),
+          Container(
+            width: 1,
+            height: 48,
+            margin: const EdgeInsets.symmetric(horizontal: 14),
+            color: IniatoColors.border,
+          ),
+          Expanded(
+            flex: 4,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.route_outlined,
+                      size: 17,
+                      color: IniatoColors.primaryGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        unavailable
+                            ? '— routes'
+                            : '$routesCount ${routesCount == 1 ? 'route' : 'routes'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IniatoTypography.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    const Icon(
+                      Icons.groups_outlined,
+                      size: 17,
+                      color: IniatoColors.primaryGreen,
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        unavailable
+                            ? '— passengers'
+                            : '$passengersCount ${passengersCount == 1 ? 'passenger' : 'passengers'}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IniatoTypography.body.copyWith(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+class _DirectRideRequestCard extends StatelessWidget {
+  final DirectRide ride;
+  final bool isBusy;
+  final VoidCallback onAccept;
+  final VoidCallback onDecline;
+
+  const _DirectRideRequestCard({
+    required this.ride,
+    required this.isBusy,
+    required this.onAccept,
+    required this.onDecline,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(IniatoRadius.card),
+        border: Border.all(color: IniatoColors.brandGreen, width: 1.5),
+        boxShadow: IniatoShadows.floating,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 4,
+                ),
+                decoration: BoxDecoration(
+                  color: IniatoColors.softOrange,
+                  borderRadius: BorderRadius.circular(IniatoRadius.pill),
+                ),
+                child: Text(
+                  'Point-to-point request',
+                  style: IniatoTypography.caption.copyWith(
+                    color: const Color(0xFFB4690E),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
+              const Spacer(),
+              if (ride.estimatedFare != null)
+                Text(
+                  '₹${ride.estimatedFare!.toStringAsFixed(0)}',
+                  style: IniatoTypography.fare.copyWith(fontSize: 22),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            ride.passengerName ?? 'Passenger',
+            style: IniatoTypography.cardHeading,
+          ),
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: IniatoColors.lightMint,
+              borderRadius: BorderRadius.circular(IniatoRadius.sm),
             ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: DriverTheme.caption.copyWith(fontSize: 11),
-              textAlign: TextAlign.center,
+            child: Row(
+              children: [
+                const IniatoRouteIndicator(lineHeight: 18, nodeSize: 11),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        ride.pickupLocationName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IniatoTypography.body.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        ride.destinationName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: IniatoTypography.body.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: IniatoButton(
+                  label: 'Decline',
+                  outlined: true,
+                  color: IniatoColors.textSecondary,
+                  height: 46,
+                  onPressed: isBusy ? null : onDecline,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: IniatoButton(
+                  label: 'Accept',
+                  height: 46,
+                  isLoading: isBusy,
+                  onPressed: onAccept,
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

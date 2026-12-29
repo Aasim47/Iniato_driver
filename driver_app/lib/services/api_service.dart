@@ -48,7 +48,8 @@ class ApiService {
     if (refreshToken == null) return false;
     try {
       final url = Uri.parse(
-          '${ApiConfig.baseUrl}${ApiConfig.refreshToken}?refreshToken=$refreshToken');
+        '${ApiConfig.baseUrl}${ApiConfig.refreshToken}?refreshToken=$refreshToken',
+      );
       final response = await http.post(url);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
@@ -86,41 +87,68 @@ class ApiService {
     return response;
   }
 
-  static Future<http.Response> post(String path,
-      {Map<String, dynamic>? body, bool auth = true}) async {
+  static Future<http.Response> post(
+    String path, {
+    Map<String, dynamic>? body,
+    bool auth = true,
+  }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.post(url,
-        headers: await _headers(auth: auth), body: encodedBody);
+    var response = await http.post(
+      url,
+      headers: await _headers(auth: auth),
+      body: encodedBody,
+    );
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.post(url,
-          headers: await _headers(auth: auth), body: encodedBody);
+      response = await http.post(
+        url,
+        headers: await _headers(auth: auth),
+        body: encodedBody,
+      );
     }
     return response;
   }
 
-  static Future<http.Response> put(String path,
-      {Map<String, dynamic>? body, bool auth = true}) async {
+  static Future<http.Response> put(
+    String path, {
+    Map<String, dynamic>? body,
+    bool auth = true,
+  }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.put(url,
-        headers: await _headers(auth: auth), body: encodedBody);
+    var response = await http.put(
+      url,
+      headers: await _headers(auth: auth),
+      body: encodedBody,
+    );
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.put(url,
-          headers: await _headers(auth: auth), body: encodedBody);
+      response = await http.put(
+        url,
+        headers: await _headers(auth: auth),
+        body: encodedBody,
+      );
     }
     return response;
   }
 
-  static Future<http.Response> patch(String path,
-      {Map<String, dynamic>? body, bool auth = true}) async {
+  static Future<http.Response> patch(
+    String path, {
+    Map<String, dynamic>? body,
+    bool auth = true,
+  }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.patch(url,
-        headers: await _headers(auth: auth), body: encodedBody);
+    var response = await http.patch(
+      url,
+      headers: await _headers(auth: auth),
+      body: encodedBody,
+    );
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.patch(url,
-          headers: await _headers(auth: auth), body: encodedBody);
+      response = await http.patch(
+        url,
+        headers: await _headers(auth: auth),
+        body: encodedBody,
+      );
     }
     return response;
   }

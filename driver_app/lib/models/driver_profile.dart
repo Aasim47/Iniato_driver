@@ -6,6 +6,7 @@ class DriverProfile {
   final String phoneNumber;
   final String vehicleRegistration;
   final String licenseNumber;
+
   /// e.g. AUTO_RICKSHAW, BIKE, CAR, MINI_TRUCK
   final String vehicleType;
   final String status; // ONLINE or OFFLINE

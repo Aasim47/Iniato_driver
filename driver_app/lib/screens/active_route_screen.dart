@@ -1,7 +1,14 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as gl;
-import 'package:mapbox_maps_flutter/mapbox_maps_flutter.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import '../config/api_config.dart';
+import '../config/design_system.dart';
+import '../config/map_style.dart';
 import '../config/theme.dart';
 import '../models/route_model.dart';
 import '../models/ride.dart';
@@ -9,6 +16,7 @@ import '../services/location_service.dart';
 import '../services/route_service.dart';
 import '../services/websocket_service.dart';
 import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
 import '../widgets/passenger_card.dart';
 
 /// Live route tracking — shows map, passenger list, and route controls.
@@ -23,7 +31,9 @@ class ActiveRouteScreen extends StatefulWidget {
 }
 
 class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
-  MapboxMap? _mapController;
+  GoogleMapController? _mapController;
+  final Set<Marker> _markers = {};
+  final Set<Polyline> _polylines = {};
   final LocationService _locationService = LocationService();
   final WebSocketService _wsService = WebSocketService();
   gl.Position? _currentPosition;
@@ -50,9 +60,11 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   void initState() {
     super.initState();
     _route = widget.route;
+    _rideStarted = _route.rideStatus == 'STARTED';
     _initTracking();
     _connectWebSocket();
     _loadPassengers();
+    _drawRoutePolyline();
   }
 
   Future<void> _loadPassengers() async {
@@ -63,7 +75,8 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
 
   Future<void> _initTracking() async {
     final position = await _locationService.getCurrentPosition();
-    if (position != null && mounted) setState(() => _currentPosition = position);
+    if (position != null && mounted)
+      setState(() => _currentPosition = position);
 
     _locationService.startTracking(
       distanceFilter: 20,
@@ -79,107 +92,115 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
       if (_currentPosition != null) {
         _sendLocationUpdate(_currentPosition!);
         RouteService.updateLocation(
-            _route.routeId, _currentPosition!.latitude, _currentPosition!.longitude);
+          _route.routeId,
+          _currentPosition!.latitude,
+          _currentPosition!.longitude,
+        );
       }
     });
   }
 
   void _connectWebSocket() {
-    _wsService.connect(onConnected: () {
-      _wsReconnectTimer?.cancel();
-      if (widget.driverId != null) {
-        _wsService.subscribeToDriverRequests(widget.driverId!, (data) async {
-          if (!mounted) return;
-          final type = data['type'] as String?;
-          // Handle drop-off requests
-          if (type == 'DROP_OFF_REQUESTED') {
-            final riderPhone = data['passengerPhone']?.toString()
-                ?? data['riderPhone']?.toString();
-            final riderId = data['riderId']?.toString()
-                ?? data['passengerId']?.toString();
+    _wsService.connect(
+      onConnected: () {
+        _wsReconnectTimer?.cancel();
+        if (widget.driverId != null) {
+          _wsService.subscribeToDriverRequests(widget.driverId!, (data) async {
+            if (!mounted) return;
+            final type = data['type'] as String?;
+            // Handle drop-off requests
+            if (type == 'DROP_OFF_REQUESTED') {
+              final riderPhone =
+                  data['passengerPhone']?.toString() ??
+                  data['riderPhone']?.toString();
+              final riderId =
+                  data['riderId']?.toString() ??
+                  data['passengerId']?.toString();
 
-            // Refresh passenger list to get latest data
-            await _loadPassengers();
+              // Refresh passenger list to get latest data
+              await _loadPassengers();
 
-            RidePassenger? match;
-            // Match by phone (primary key)
-            if (riderPhone != null) {
-              match = _passengers.cast<RidePassenger?>().firstWhere(
-                (p) => p?.phone == riderPhone,
-                orElse: () => null,
+              RidePassenger? match;
+              // Match by phone (primary key)
+              if (riderPhone != null) {
+                match = _passengers.cast<RidePassenger?>().firstWhere(
+                  (p) => p?.phone == riderPhone,
+                  orElse: () => null,
+                );
+              }
+              // Fallback: match by user ID
+              if (match == null && riderId != null) {
+                match = _passengers.cast<RidePassenger?>().firstWhere(
+                  (p) => p?.passengerId?.toString() == riderId,
+                  orElse: () => null,
+                );
+              }
+              // Last resort: create a minimal passenger so the banner still shows
+              // and the driver can still drop them via the passenger list
+              match ??= RidePassenger(
+                passengerId: int.tryParse(riderId ?? ''),
+                phone: riderPhone,
+                name: riderPhone ?? 'Passenger',
+                status: 'CONFIRMED',
               );
+              setState(() => _pendingDropOffPassenger = match);
+            } else {
+              _resolveAddressesAndShow(data);
             }
-            // Fallback: match by user ID
-            if (match == null && riderId != null) {
-              match = _passengers.cast<RidePassenger?>().firstWhere(
-                (p) => p?.passengerId?.toString() == riderId,
-                orElse: () => null,
-              );
-            }
-            // Last resort: create a minimal passenger so the banner still shows
-            // and the driver can still drop them via the passenger list
-            match ??= RidePassenger(
-              passengerId: int.tryParse(riderId ?? ''),
-              phone: riderPhone,
-              name: riderPhone ?? 'Passenger',
-              status: 'CONFIRMED',
+          });
+
+          // Only pop when the ENTIRE ride is cancelled (all passengers left before
+          // the ride started). Do NOT pop when a single passenger drops mid-ride.
+          _wsService.subscribeToRideCancelled(widget.driverId!, (data) {
+            if (!mounted) return;
+            // If there are still active passengers this was a single-passenger
+            // leave, not a full cancellation — just refresh the list.
+            final hasActivePassengers = _passengers.any(
+              (p) => p.status != 'DROPPED' && p.status != 'DROPPED_OFF',
             );
-            setState(() => _pendingDropOffPassenger = match);
-          } else {
-            _resolveAddressesAndShow(data);
-          }
-        });
-
-        // Only pop when the ENTIRE ride is cancelled (all passengers left before
-        // the ride started). Do NOT pop when a single passenger drops mid-ride.
-        _wsService.subscribeToRideCancelled(widget.driverId!, (data) {
-          if (!mounted) return;
-          // If there are still active passengers this was a single-passenger
-          // leave, not a full cancellation — just refresh the list.
-          final hasActivePassengers = _passengers.any(
-            (p) => p.status != 'DROPPED' && p.status != 'DROPPED_OFF',
-          );
-          if (hasActivePassengers) {
-            _loadPassengers();
-            return;
-          }
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('⚠️ Ride cancelled — all passengers left'),
-              backgroundColor: Colors.red,
-              duration: Duration(seconds: 5),
-            ),
-          );
-          Navigator.pop(context);
-        });
-      }
-
-      if (_route.rideId != null) {
-        _wsService.subscribeToRide(_route.rideId!, (data) {
-          if (!mounted) return;
-          final type = data['type'] as String?;
-          switch (type) {
-            case 'PASSENGER_ADDED':
+            if (hasActivePassengers) {
               _loadPassengers();
-              break;
-            case 'PASSENGER_DROPPED':
-              // One passenger dropped off mid-ride — refresh list, stay on screen
-              _loadPassengers();
-              break;
-            case 'RIDE_COMPLETED':
-              // All done — pop back to home
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(content: Text('Route completed!')),
-              );
-              Navigator.pop(context);
-              break;
-          }
-        });
-      }
-    }, onDisconnected: () {
-      // Reconnect with exponential backoff
-      _scheduleReconnect();
-    });
+              return;
+            }
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('⚠️ Ride cancelled — all passengers left'),
+                backgroundColor: Colors.red,
+                duration: Duration(seconds: 5),
+              ),
+            );
+            Navigator.pop(context);
+          });
+        }
+
+        if (_route.rideId != null) {
+          _wsService.subscribeToRide(_route.rideId!, (data) {
+            if (!mounted) return;
+            final type = data['type'] as String?;
+            switch (type) {
+              case 'PASSENGER_ADDED':
+                _loadPassengers();
+                break;
+              case 'PASSENGER_DROPPED':
+                // One passenger dropped off mid-ride — refresh list, stay on screen
+                _loadPassengers();
+                break;
+              case 'RIDE_COMPLETED':
+                // All done — pop back to home
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('Route completed!')),
+                );
+                Navigator.pop(context);
+                break;
+            }
+          });
+        }
+      },
+      onDisconnected: () {
+        // Reconnect with exponential backoff
+        _scheduleReconnect();
+      },
+    );
   }
 
   void _scheduleReconnect([int delaySeconds = 3]) {
@@ -197,8 +218,10 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     final dropLat = (data['dropLat'] as num?)?.toDouble();
     final dropLng = (data['dropLng'] as num?)?.toDouble();
 
-    String pickupAddr = '${pickupLat?.toStringAsFixed(4)}, ${pickupLng?.toStringAsFixed(4)}';
-    String dropAddr = '${dropLat?.toStringAsFixed(4)}, ${dropLng?.toStringAsFixed(4)}';
+    String pickupAddr =
+        '${pickupLat?.toStringAsFixed(4)}, ${pickupLng?.toStringAsFixed(4)}';
+    String dropAddr =
+        '${dropLat?.toStringAsFixed(4)}, ${dropLng?.toStringAsFixed(4)}';
 
     if (pickupLat != null && pickupLng != null) {
       pickupAddr = await RouteService.reverseGeocode(pickupLat, pickupLng);
@@ -220,11 +243,20 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     final rideId = int.tryParse(request['rideId']?.toString() ?? '');
     final requestId = int.tryParse(request['requestId']?.toString() ?? '');
     if (rideId == null || requestId == null) return;
-    setState(() { _pendingRequest = null; _pendingPickupAddress = null; _pendingDropAddress = null; });
-    final success = await RouteService.acceptPassengerRequest(rideId, requestId);
+    setState(() {
+      _pendingRequest = null;
+      _pendingPickupAddress = null;
+      _pendingDropAddress = null;
+    });
+    final success = await RouteService.acceptPassengerRequest(
+      rideId,
+      requestId,
+    );
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(success ? 'Rider accepted!' : 'Failed to accept rider')),
+        SnackBar(
+          content: Text(success ? 'Rider accepted!' : 'Failed to accept rider'),
+        ),
       );
       if (success) _loadPassengers();
     }
@@ -235,9 +267,14 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     setState(() => _isStarting = true);
     final success = await RouteService.startRide(_route.rideId!);
     if (mounted) {
-      setState(() { _isStarting = false; if (success) _rideStarted = true; });
+      setState(() {
+        _isStarting = false;
+        if (success) _rideStarted = true;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(success ? '🚀 Ride started!' : 'Failed to start ride')),
+        SnackBar(
+          content: Text(success ? '🚀 Ride started!' : 'Failed to start ride'),
+        ),
       );
     }
   }
@@ -249,33 +286,52 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
       builder: (ctx) => AlertDialog(
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: const Text('Drop Off Passenger?'),
-        content: Text('Confirm drop off for ${passenger.name ?? "this passenger"}?'),
+        content: Text(
+          'Confirm drop off for ${passenger.name ?? "this passenger"}?',
+        ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(backgroundColor: DriverTheme.accent),
-            child: const Text('Drop Off', style: TextStyle(color: Colors.white)),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: DriverTheme.accent,
+            ),
+            child: const Text(
+              'Drop Off',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
     );
     if (confirm != true) return;
     setState(() => _droppingPassengers.add(passenger.passengerId!));
-    final success = await RouteService.dropPassenger(_route.rideId!, passenger.passengerId!);
+    final success = await RouteService.dropPassenger(
+      _route.rideId!,
+      passenger.passengerId!,
+    );
     if (mounted) {
       setState(() => _droppingPassengers.remove(passenger.passengerId!));
       if (success) _loadPassengers();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(success
-            ? '${passenger.name ?? "Passenger"} dropped off'
-            : 'Failed to drop passenger')),
+        SnackBar(
+          content: Text(
+            success
+                ? '${passenger.name ?? "Passenger"} dropped off'
+                : 'Failed to drop passenger',
+          ),
+        ),
       );
     }
   }
 
   void _sendLocationUpdate(gl.Position pos) {
-    if (_wsService.isConnected && widget.driverId != null && _route.rideId != null) {
+    if (_wsService.isConnected &&
+        widget.driverId != null &&
+        _route.rideId != null) {
       _wsService.sendLocationUpdate(
         driverId: widget.driverId!,
         latitude: pos.latitude,
@@ -311,8 +367,10 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, true),
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
-            child: const Text('Cancel Route',
-                style: TextStyle(color: Colors.white)),
+            child: const Text(
+              'Cancel Route',
+              style: TextStyle(color: Colors.white),
+            ),
           ),
         ],
       ),
@@ -336,10 +394,15 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
         title: const Text('Complete Route?'),
         content: const Text('All passengers should have been dropped off.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
-            style: ElevatedButton.styleFrom(backgroundColor: DriverTheme.accent),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: DriverTheme.accent,
+            ),
             child: const Text('Complete'),
           ),
         ],
@@ -359,9 +422,9 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
       }
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error completing route')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Error completing route')));
     } finally {
       if (mounted) setState(() => _isCompleting = false);
     }
@@ -370,20 +433,108 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   Future<void> _confirmCashPayment(RidePassenger passenger) async {
     if (passenger.passengerId == null || _route.rideId == null) return;
     try {
-      final success = await RouteService.confirmCashPayment(_route.rideId!, passenger.passengerId!);
+      final success = await RouteService.confirmCashPayment(
+        _route.rideId!,
+        passenger.passengerId!,
+      );
       if (mounted && success) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Cash confirmed for ${passenger.name ?? "passenger"}')),
+          SnackBar(
+            content: Text(
+              'Cash confirmed for ${passenger.name ?? "passenger"}',
+            ),
+          ),
         );
       }
     } catch (_) {}
   }
 
-  void _onMapCreated(MapboxMap controller) {
+  void _onMapCreated(GoogleMapController controller) {
     _mapController = controller;
-    _mapController?.location.updateSettings(
-      LocationComponentSettings(enabled: true, pulsingEnabled: true),
-    );
+    setState(() {
+      _markers
+        ..clear()
+        ..add(
+          Marker(
+            markerId: const MarkerId('origin'),
+            position: LatLng(_route.originLat, _route.originLng),
+            infoWindow: InfoWindow(title: _route.originAddress ?? 'Origin'),
+            icon: BitmapDescriptor.defaultMarkerWithHue(
+              BitmapDescriptor.hueGreen,
+            ),
+          ),
+        )
+        ..add(
+          Marker(
+            markerId: const MarkerId('destination'),
+            position: LatLng(_route.destinationLat, _route.destinationLng),
+            infoWindow: InfoWindow(
+              title: _route.destinationAddress ?? 'Destination',
+            ),
+            icon: BitmapDescriptor.defaultMarkerWithHue(
+              BitmapDescriptor.hueOrange,
+            ),
+          ),
+        );
+    });
+    _drawRoutePolyline();
+  }
+
+  Future<void> _drawRoutePolyline() async {
+    List<LatLng> points = [];
+    try {
+      final url = Uri.parse(
+        '${ApiConfig.googleDirectionsBase}'
+        '?origin=${_route.originLat},${_route.originLng}'
+        '&destination=${_route.destinationLat},${_route.destinationLng}'
+        '&mode=driving&key=${ApiConfig.googleMapsApiKey}',
+      );
+      final resp = await http.get(url);
+      if (resp.statusCode == 200) {
+        final json = jsonDecode(resp.body) as Map<String, dynamic>;
+        final routes = json['routes'] as List?;
+        if (routes != null && routes.isNotEmpty) {
+          final encoded =
+              routes[0]['overview_polyline']?['points'] as String? ?? '';
+          if (encoded.isNotEmpty) {
+            points = decodeGooglePolyline(encoded);
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (points.isEmpty) {
+      points = [
+        LatLng(_route.originLat, _route.originLng),
+        LatLng(_route.destinationLat, _route.destinationLng),
+      ];
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _polylines
+        ..clear()
+        ..add(
+          Polyline(
+            polylineId: const PolylineId('route'),
+            points: points,
+            color: IniatoColors.brandGreen,
+            width: 5,
+          ),
+        );
+    });
+
+    if (_mapController != null && points.isNotEmpty) {
+      final lats = points.map((p) => p.latitude).toList();
+      final lngs = points.map((p) => p.longitude).toList();
+      final bounds = LatLngBounds(
+        southwest: LatLng(lats.reduce(min), lngs.reduce(min)),
+        northeast: LatLng(lats.reduce(max), lngs.reduce(max)),
+      );
+      await _mapController!.animateCamera(
+        CameraUpdate.newLatLngBounds(bounds, 70),
+      );
+    }
   }
 
   @override
@@ -403,324 +554,449 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
         if (!didPop) _onBackPressed();
       },
       child: Scaffold(
+        backgroundColor: IniatoColors.background,
         body: Stack(
-        children: [
-          MapWidget(onMapCreated: _onMapCreated),
+          children: [
+            kIsWeb
+                ? const IniatoOrganicMapFallback(
+                    showUserMarker: false,
+                    showRouteLine: true,
+                    autoCount: 1,
+                  )
+                : GoogleMap(
+                    style: iniatoGoogleMapStyle,
+                    initialCameraPosition: CameraPosition(
+                      target: LatLng(_route.originLat, _route.originLng),
+                      zoom: 14.0,
+                    ),
+                    myLocationEnabled: true,
+                    myLocationButtonEnabled: false,
+                    zoomControlsEnabled: false,
+                    mapToolbarEnabled: false,
+                    markers: _markers,
+                    polylines: _polylines,
+                    onMapCreated: _onMapCreated,
+                  ),
 
-          // Top bar
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 8,
-            left: 16,
-            right: 16,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-                boxShadow: DriverTheme.cardShadow,
-              ),
-              child: Row(
-                children: [
-                  GestureDetector(
-                    onTap: _onBackPressed,
-                    child: const Icon(Icons.arrow_back, color: DriverTheme.primary),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Route #${_route.routeId}',
-                            style: DriverTheme.body.copyWith(fontWeight: FontWeight.w600)),
-                        Text('${_route.occupiedSeats}/${_route.totalSeats} passengers',
-                            style: DriverTheme.caption.copyWith(fontSize: 12)),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: (_rideStarted ? DriverTheme.accent : DriverTheme.online)
-                          .withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 8, height: 8,
-                          decoration: BoxDecoration(
-                            color: _rideStarted ? DriverTheme.accent : DriverTheme.online,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        Text(_rideStarted ? 'IN RIDE' : 'LIVE',
-                            style: TextStyle(
-                              color: _rideStarted ? DriverTheme.accent : DriverTheme.online,
-                              fontWeight: FontWeight.w700, fontSize: 12,
-                            )),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-
-          // Incoming rider request banner
-          if (_pendingRequest != null)
+            // Top bar
             Positioned(
-              top: MediaQuery.of(context).padding.top + 80,
-              left: 16, right: 16,
+              top: MediaQuery.paddingOf(context).top + 10,
+              left: 16,
+              right: 16,
               child: Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
                   color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: DriverTheme.cardShadow,
-                  border: Border.all(color: DriverTheme.accent, width: 1.5),
+                  borderRadius: BorderRadius.circular(IniatoRadius.card),
+                  boxShadow: IniatoShadows.floating,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
+                child: Row(
                   children: [
-                    Row(children: [
-                      Icon(Icons.person_add, color: DriverTheme.accent, size: 20),
-                      const SizedBox(width: 8),
-                      Text('New Rider Request',
-                          style: DriverTheme.body.copyWith(
-                              fontWeight: FontWeight.w700, color: DriverTheme.accent)),
-                    ]),
-                    const SizedBox(height: 8),
-                    Row(children: [
-                      Icon(Icons.trip_origin, size: 14, color: DriverTheme.online),
-                      const SizedBox(width: 6),
-                      Expanded(child: Text(_pendingPickupAddress ?? '...',
-                          style: DriverTheme.caption, maxLines: 1,
-                          overflow: TextOverflow.ellipsis)),
-                    ]),
-                    const SizedBox(height: 4),
-                    Row(children: [
-                      Icon(Icons.location_on, size: 14, color: DriverTheme.offline),
-                      const SizedBox(width: 6),
-                      Expanded(child: Text(_pendingDropAddress ?? '...',
-                          style: DriverTheme.caption, maxLines: 1,
-                          overflow: TextOverflow.ellipsis)),
-                    ]),
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () => setState(() {
-                            _pendingRequest = null;
-                            _pendingPickupAddress = null;
-                            _pendingDropAddress = null;
-                          }),
-                          style: OutlinedButton.styleFrom(
-                              foregroundColor: DriverTheme.textSecondary,
-                              side: BorderSide(color: Colors.grey.shade300)),
-                          child: const Text('Dismiss'),
-                        ),
+                    IconButton(
+                      onPressed: _onBackPressed,
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(
+                        minWidth: 36,
+                        minHeight: 36,
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () => _acceptRiderRequest(_pendingRequest!),
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: DriverTheme.accent,
-                              foregroundColor: Colors.white),
-                          child: const Text('Accept'),
-                        ),
+                      icon: const Icon(
+                        Icons.arrow_back_rounded,
+                        color: IniatoColors.textPrimary,
                       ),
-                    ]),
-                  ],
-                ),
-              ),
-            ),
-
-          // Drop-off request banner
-          if (_pendingDropOffPassenger != null)
-            Positioned(
-              top: MediaQuery.of(context).padding.top +
-                  (_pendingRequest != null ? 240 : 80),
-              left: 16, right: 16,
-              child: Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  boxShadow: DriverTheme.cardShadow,
-                  border: Border.all(color: DriverTheme.online, width: 1.5),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(children: [
-                      Icon(Icons.where_to_vote, color: DriverTheme.online, size: 20),
-                      const SizedBox(width: 8),
-                      Text('Drop-off Requested',
-                          style: DriverTheme.body.copyWith(
-                              fontWeight: FontWeight.w700,
-                              color: DriverTheme.online)),
-                    ]),
-                    const SizedBox(height: 8),
-                    Row(children: [
-                      Icon(Icons.person, size: 14, color: DriverTheme.textSecondary),
-                      const SizedBox(width: 6),
-                      Text(
-                        _pendingDropOffPassenger!.name ?? 'Passenger',
-                        style: DriverTheme.body.copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ]),
-                    if (_pendingDropOffPassenger!.dropLocation != null) ...[
-                      const SizedBox(height: 4),
-                      Row(children: [
-                        Icon(Icons.location_on, size: 14, color: DriverTheme.offline),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            _pendingDropOffPassenger!.dropLocation!,
-                            style: DriverTheme.caption,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _route.destinationAddress ??
+                                'Route #${_route.routeId}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
+                            style: IniatoTypography.cardHeading,
                           ),
-                        ),
-                      ]),
-                    ],
-                    const SizedBox(height: 12),
-                    Row(children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () => setState(
-                              () => _pendingDropOffPassenger = null),
-                          style: OutlinedButton.styleFrom(
-                              foregroundColor: DriverTheme.textSecondary,
-                              side: BorderSide(color: Colors.grey.shade300)),
-                          child: const Text('Later'),
-                        ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '${_route.occupiedSeats}/${_route.totalSeats} seats occupied',
+                            style: IniatoTypography.caption,
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            final p = _pendingDropOffPassenger!;
-                            setState(() => _pendingDropOffPassenger = null);
-                            _dropPassenger(p);
-                          },
-                          icon: const Icon(Icons.where_to_vote, size: 18),
-                          label: const Text('Drop Off'),
-                          style: ElevatedButton.styleFrom(
-                              backgroundColor: DriverTheme.online,
-                              foregroundColor: Colors.white),
-                        ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
                       ),
-                    ]),
+                      decoration: BoxDecoration(
+                        color: IniatoColors.softMint,
+                        borderRadius: BorderRadius.circular(IniatoRadius.pill),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: const BoxDecoration(
+                              color: IniatoColors.primaryGreen,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            _rideStarted ? 'IN RIDE' : 'LIVE',
+                            style: IniatoTypography.caption.copyWith(
+                              color: IniatoColors.primaryGreen,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
 
-          // Bottom panel
-          DraggableScrollableSheet(
-            initialChildSize: 0.30,
-            minChildSize: 0.15,
-            maxChildSize: 0.70,
-            builder: (context, scrollController) {
-              return Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.1),
-                        blurRadius: 20, offset: const Offset(0, -4)),
-                  ],
-                ),
-                child: ListView(
-                  controller: scrollController,
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 40, height: 4,
+            // Incoming rider request card
+            if (_pendingRequest != null)
+              Positioned(
+                top: MediaQuery.paddingOf(context).top + 86,
+                left: 16,
+                right: 16,
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(IniatoRadius.card),
+                    boxShadow: IniatoShadows.floating,
+                    border: Border.all(
+                      color: IniatoColors.brandGreen,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: const BoxDecoration(
+                              color: IniatoColors.softMint,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.person_add_alt_1_rounded,
+                              color: IniatoColors.primaryGreen,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Text(
+                              'New passenger request',
+                              style: IniatoTypography.cardHeading,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(12),
                         decoration: BoxDecoration(
-                          color: Colors.grey.shade300,
-                          borderRadius: BorderRadius.circular(2),
+                          color: IniatoColors.lightMint,
+                          borderRadius: BorderRadius.circular(IniatoRadius.sm),
+                        ),
+                        child: Row(
+                          children: [
+                            const IniatoRouteIndicator(
+                              lineHeight: 18,
+                              nodeSize: 11,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _pendingPickupAddress ?? '...',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: IniatoTypography.body.copyWith(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _pendingDropAddress ?? '...',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: IniatoTypography.body.copyWith(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                    ),
-                    const SizedBox(height: 16),
-                    Row(children: [
-                      Icon(Icons.route, color: DriverTheme.accent, size: 20),
-                      const SizedBox(width: 8),
-                      Text('Active Route',
-                          style: DriverTheme.subheading.copyWith(fontSize: 16)),
-                      const Spacer(),
-                      Text('${_route.availableSeats} seats left',
-                          style: DriverTheme.caption),
-                    ]),
-                    const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Decline',
+                              outlined: true,
+                              color: IniatoColors.textSecondary,
+                              height: 46,
+                              onPressed: () => setState(() {
+                                _pendingRequest = null;
+                                _pendingPickupAddress = null;
+                                _pendingDropAddress = null;
+                              }),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Accept',
+                              height: 46,
+                              onPressed: () =>
+                                  _acceptRiderRequest(_pendingRequest!),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
 
-                    if (_passengers.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: DriverTheme.accent.withValues(alpha: 0.04),
-                          borderRadius: BorderRadius.circular(12),
+            // Drop-off request banner
+            if (_pendingDropOffPassenger != null)
+              Positioned(
+                top:
+                    MediaQuery.paddingOf(context).top +
+                    (_pendingRequest != null ? 265 : 86),
+                left: 16,
+                right: 16,
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(IniatoRadius.card),
+                    boxShadow: IniatoShadows.floating,
+                    border: Border.all(
+                      color: IniatoColors.brandOrange,
+                      width: 1.5,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.all(8),
+                            decoration: const BoxDecoration(
+                              color: IniatoColors.softOrange,
+                              shape: BoxShape.circle,
+                            ),
+                            child: const Icon(
+                              Icons.where_to_vote_outlined,
+                              color: IniatoColors.brandOrange,
+                              size: 20,
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Drop-off requested',
+                                  style: IniatoTypography.cardHeading,
+                                ),
+                                Text(
+                                  _pendingDropOffPassenger!.name ?? 'Passenger',
+                                  style: IniatoTypography.secondary,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_pendingDropOffPassenger!.dropLocation != null) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          _pendingDropOffPassenger!.dropLocation!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: IniatoTypography.caption,
                         ),
-                        child: Column(children: [
-                          Icon(Icons.people_outline,
-                              color: DriverTheme.textSecondary, size: 36),
-                          const SizedBox(height: 8),
-                          Text('No passengers yet', style: DriverTheme.caption),
-                          const SizedBox(height: 4),
-                          Text('Riders nearby will be matched to your route',
-                              style: DriverTheme.caption.copyWith(fontSize: 12),
-                              textAlign: TextAlign.center),
-                        ]),
-                      )
-                    else
-                      ..._passengers.map((p) => PassengerCard(
+                      ],
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Later',
+                              outlined: true,
+                              color: IniatoColors.textSecondary,
+                              height: 46,
+                              onPressed: () => setState(
+                                () => _pendingDropOffPassenger = null,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Drop off',
+                              height: 46,
+                              onPressed: () {
+                                final p = _pendingDropOffPassenger!;
+                                setState(() => _pendingDropOffPassenger = null);
+                                _dropPassenger(p);
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+            // Bottom panel
+            DraggableScrollableSheet(
+              initialChildSize: 0.36,
+              minChildSize: 0.22,
+              maxChildSize: 0.75,
+              builder: (context, scrollController) {
+                return Container(
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(IniatoRadius.sheet),
+                    ),
+                    boxShadow: IniatoShadows.sheet,
+                  ),
+                  child: ListView(
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 14),
+                          decoration: BoxDecoration(
+                            color: IniatoColors.border,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Active route',
+                              style: IniatoTypography.sectionHeading,
+                            ),
+                          ),
+                          IniatoSeatIndicator(
+                            availableSeats: _route.availableSeats,
+                            totalSeats: _route.totalSeats,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+
+                      if (_passengers.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: IniatoColors.lightMint,
+                            borderRadius: BorderRadius.circular(
+                              IniatoRadius.card,
+                            ),
+                          ),
+                          child: const Column(
+                            children: [
+                              Icon(
+                                Icons.people_outline_rounded,
+                                color: IniatoColors.primaryGreen,
+                                size: 34,
+                              ),
+                              SizedBox(height: 8),
+                              Text(
+                                'No passengers yet',
+                                style: IniatoTypography.cardHeading,
+                              ),
+                              SizedBox(height: 4),
+                              Text(
+                                'Riders along your route will appear here.',
+                                style: IniatoTypography.secondary,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        ..._passengers.map(
+                          (p) => PassengerCard(
                             name: p.name,
                             phone: p.phone,
                             pickupLocation: p.pickupLocation,
                             dropLocation: p.dropLocation,
                             status: p.status,
                             onDropPassenger: p.status == 'CONFIRMED'
-                                ? () => _dropPassenger(p) : null,
+                                ? () => _dropPassenger(p)
+                                : null,
                             onConfirmCash: p.status != 'DROPPED'
-                                ? () => _confirmCashPayment(p) : null,
-                          )),
-                    const SizedBox(height: 20),
+                                ? () => _confirmCashPayment(p)
+                                : null,
+                          ),
+                        ),
+                      const SizedBox(height: 16),
 
-                    // Start Ride button (shown before ride starts)
-                    if (!_rideStarted) ...[
-                      IniatoButton(
-                        label: 'Start Ride',
-                        onPressed: _passengers.isEmpty ? null : _startRide,
-                        isLoading: _isStarting,
-                        icon: Icons.play_arrow,
-                      ),
-                      const SizedBox(height: 12),
+                      if (!_rideStarted) ...[
+                        IniatoButton(
+                          label: 'Start ride',
+                          icon: Icons.play_arrow_rounded,
+                          onPressed: _startRide,
+                          isLoading: _isStarting,
+                          height: 54,
+                        ),
+                      ] else
+                        IniatoButton(
+                          label: 'Complete route',
+                          icon: Icons.check_circle_outline_rounded,
+                          onPressed: _completeRoute,
+                          isLoading: _isCompleting,
+                          height: 54,
+                        ),
                     ],
-
-                    // Complete Route button (shown after ride starts)
-                    if (_rideStarted)
-                      IniatoButton(
-                        label: 'Complete Route',
-                        onPressed: _completeRoute,
-                        isLoading: _isCompleting,
-                        icon: Icons.check_circle,
-                      ),
-                  ],
-                ),
-              );
-            },
-          ),
-        ],
+                  ),
+                );
+              },
+            ),
+          ],
+        ),
       ),
-    ), // Scaffold
-    ); // PopScope
+    );
   }
 }

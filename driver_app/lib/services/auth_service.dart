@@ -24,8 +24,9 @@ class AuthService {
     String otp, {
     required bool isLogin,
   }) async {
-    final path =
-        isLogin ? ApiConfig.loginVerifyOtp : ApiConfig.registerVerifyOtp;
+    final path = isLogin
+        ? ApiConfig.loginVerifyOtp
+        : ApiConfig.registerVerifyOtp;
     final response = await ApiService.post(
       path,
       body: {'phoneNumber': phone, 'otp': otp},
@@ -72,8 +73,14 @@ class AuthService {
     if (response.statusCode == 200) {
       try {
         final data = jsonDecode(response.body);
-        if (data is Map<String, dynamic> && data.containsKey('token')) {
-          await ApiService.saveToken(data['token']);
+        if (data is Map<String, dynamic>) {
+          if (data.containsKey('token')) {
+            await ApiService.saveToken(data['token'] as String);
+          }
+          if (data.containsKey('refreshToken') &&
+              data['refreshToken'] != null) {
+            await ApiService.saveRefreshToken(data['refreshToken'] as String);
+          }
         }
       } catch (_) {}
       return true;

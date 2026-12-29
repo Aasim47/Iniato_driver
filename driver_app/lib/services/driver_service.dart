@@ -46,6 +46,14 @@ class DriverService {
     if (response.statusCode == 200) {
       return DriverProfile.fromJson(jsonDecode(response.body));
     }
-    return null;
+    if (response.statusCode == 402) {
+      throw Exception(
+        'Dues threshold exceeded. Please clear dues to go online.',
+      );
+    }
+    if (response.statusCode == 401) {
+      throw Exception('Session expired. Please log in again.');
+    }
+    throw Exception('Failed to update status (${response.statusCode})');
   }
 }

@@ -133,7 +133,11 @@ class RouteService {
   }
 
   /// Push a live location update to the backend.
-  static Future<void> updateLocation(int routeId, double lat, double lng) async {
+  static Future<void> updateLocation(
+    int routeId,
+    double lat,
+    double lng,
+  ) async {
     try {
       await ApiService.patch(
         '/api/routes/$routeId/update-location',
@@ -142,19 +146,19 @@ class RouteService {
     } catch (_) {}
   }
 
-  /// Reverse geocode a lat/lng to a human-readable address using Mapbox.
+  /// Reverse geocode a lat/lng to a human-readable address using Google Geocoding.
   static Future<String> reverseGeocode(double lat, double lng) async {
     try {
       final url = Uri.parse(
-        'https://api.mapbox.com/geocoding/v5/mapbox.places/$lng,$lat.json'
-        '?access_token=${ApiConfig.mapboxToken}&limit=1',
+        '${ApiConfig.googleGeocodingBase}?latlng=$lat,$lng'
+        '&key=${ApiConfig.googleMapsApiKey}',
       );
       final resp = await http.get(url);
       if (resp.statusCode == 200) {
-        final data = jsonDecode(resp.body);
-        final features = data['features'] as List?;
-        if (features != null && features.isNotEmpty) {
-          return features[0]['place_name'] as String? ??
+        final data = jsonDecode(resp.body) as Map<String, dynamic>;
+        final results = data['results'] as List?;
+        if (results != null && results.isNotEmpty) {
+          return results[0]['formatted_address'] as String? ??
               '${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}';
         }
       }

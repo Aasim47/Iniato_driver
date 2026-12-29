@@ -1,0 +1,373 @@
+import 'dart:convert';
+import 'dart:math';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/material.dart';
+import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:http/http.dart' as http;
+import '../config/api_config.dart';
+import '../config/design_system.dart';
+import '../config/map_style.dart';
+import '../models/direct_ride.dart';
+import '../services/direct_ride_service.dart';
+import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
+
+/// Driver Point-to-Point (Direct) Ride execution screen.
+class DriverDirectRideScreen extends StatefulWidget {
+  final DirectRide ride;
+
+  const DriverDirectRideScreen({super.key, required this.ride});
+
+  @override
+  State<DriverDirectRideScreen> createState() => _DriverDirectRideScreenState();
+}
+
+class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
+  late DirectRide _ride;
+  GoogleMapController? _mapController;
+  final Set<Marker> _markers = {};
+  final Set<Polyline> _polylines = {};
+  bool _isBusy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _ride = widget.ride;
+    _markers
+      ..add(
+        Marker(
+          markerId: const MarkerId('pickup'),
+          position: LatLng(_ride.pickupLat, _ride.pickupLng),
+          infoWindow: InfoWindow(title: _ride.pickupLocationName),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueGreen,
+          ),
+        ),
+      )
+      ..add(
+        Marker(
+          markerId: const MarkerId('destination'),
+          position: LatLng(_ride.destinationLat, _ride.destinationLng),
+          infoWindow: InfoWindow(title: _ride.destinationName),
+          icon: BitmapDescriptor.defaultMarkerWithHue(
+            BitmapDescriptor.hueOrange,
+          ),
+        ),
+      );
+  }
+
+  void _onMapCreated(GoogleMapController controller) {
+    _mapController = controller;
+    _drawRoutePolyline();
+  }
+
+  Future<void> _drawRoutePolyline() async {
+    List<LatLng> points = [];
+    try {
+      final url = Uri.parse(
+        '${ApiConfig.googleDirectionsBase}'
+        '?origin=${_ride.pickupLat},${_ride.pickupLng}'
+        '&destination=${_ride.destinationLat},${_ride.destinationLng}'
+        '&mode=driving&key=${ApiConfig.googleMapsApiKey}',
+      );
+      final resp = await http.get(url);
+      if (resp.statusCode == 200) {
+        final json = jsonDecode(resp.body) as Map<String, dynamic>;
+        final routes = json['routes'] as List?;
+        if (routes != null && routes.isNotEmpty) {
+          final encoded =
+              routes[0]['overview_polyline']?['points'] as String? ?? '';
+          if (encoded.isNotEmpty) {
+            points = decodeGooglePolyline(encoded);
+          }
+        }
+      }
+    } catch (_) {}
+
+    if (points.isEmpty) {
+      points = [
+        LatLng(_ride.pickupLat, _ride.pickupLng),
+        LatLng(_ride.destinationLat, _ride.destinationLng),
+      ];
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _polylines
+        ..clear()
+        ..add(
+          Polyline(
+            polylineId: const PolylineId('direct_route'),
+            points: points,
+            color: IniatoColors.primaryGreen,
+            width: 5,
+          ),
+        );
+    });
+
+    if (_mapController != null && points.isNotEmpty) {
+      final lats = points.map((p) => p.latitude).toList();
+      final lngs = points.map((p) => p.longitude).toList();
+      await _mapController!.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(lats.reduce(min), lngs.reduce(min)),
+            northeast: LatLng(lats.reduce(max), lngs.reduce(max)),
+          ),
+          70,
+        ),
+      );
+    }
+  }
+
+  Future<void> _startRide() async {
+    setState(() => _isBusy = true);
+    try {
+      final updated = await DirectRideService.start(_ride.id);
+      if (mounted && updated != null) {
+        setState(() => _ride = updated);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Failed to start ride')));
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _completeRide() async {
+    setState(() => _isBusy = true);
+    try {
+      final updated = await DirectRideService.complete(_ride.id);
+      if (!mounted) return;
+      if (updated != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              updated.estimatedFare != null
+                  ? 'Ride completed! Collect ₹${updated.estimatedFare!.toStringAsFixed(0)}'
+                  : 'Point-to-point ride completed!',
+            ),
+            backgroundColor: IniatoColors.primaryGreen,
+          ),
+        );
+        Navigator.pop(context, true);
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to complete ride')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isBusy = false);
+    }
+  }
+
+  Future<void> _cancelRide() async {
+    setState(() => _isBusy = true);
+    final ok = await DirectRideService.cancel(_ride.id);
+    if (!mounted) return;
+    setState(() => _isBusy = false);
+    if (ok) {
+      Navigator.pop(context, false);
+    } else {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Could not cancel ride')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isStarted = _ride.status == 'STARTED';
+
+    return Scaffold(
+      backgroundColor: IniatoColors.background,
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: kIsWeb
+                ? const IniatoOrganicMapFallback(
+                    showUserMarker: false,
+                    showRouteLine: true,
+                    autoCount: 1,
+                  )
+                : GoogleMap(
+                    style: iniatoGoogleMapStyle,
+                    initialCameraPosition: CameraPosition(
+                      target: LatLng(_ride.pickupLat, _ride.pickupLng),
+                      zoom: 14.0,
+                    ),
+                    myLocationEnabled: true,
+                    myLocationButtonEnabled: false,
+                    zoomControlsEnabled: false,
+                    mapToolbarEnabled: false,
+                    markers: _markers,
+                    polylines: _polylines,
+                    onMapCreated: _onMapCreated,
+                  ),
+          ),
+
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 10,
+            left: 16,
+            right: 16,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(IniatoRadius.card),
+                boxShadow: IniatoShadows.floating,
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: IniatoColors.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Point-to-point ride',
+                      style: IniatoTypography.cardHeading,
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: IniatoColors.softMint,
+                      borderRadius: BorderRadius.circular(IniatoRadius.pill),
+                    ),
+                    child: Text(
+                      isStarted ? 'IN RIDE' : 'ACCEPTED',
+                      style: IniatoTypography.caption.copyWith(
+                        color: IniatoColors.primaryGreen,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          Align(
+            alignment: Alignment.bottomCenter,
+            child: IniatoBottomSheet(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                12,
+                20,
+                MediaQuery.paddingOf(context).bottom + 20,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _ride.passengerName ?? 'Passenger',
+                    style: IniatoTypography.screenHeading,
+                  ),
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: IniatoColors.lightMint,
+                      borderRadius: BorderRadius.circular(IniatoRadius.button),
+                    ),
+                    child: Row(
+                      children: [
+                        const IniatoRouteIndicator(
+                          lineHeight: 22,
+                          nodeSize: 12,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _ride.pickupLocationName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: IniatoTypography.body.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                _ride.destinationName,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: IniatoTypography.body.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_ride.estimatedFare != null) ...[
+                    const SizedBox(height: 12),
+                    IniatoFareCard(
+                      label: 'Collect fare (Cash)',
+                      amountText: '₹${_ride.estimatedFare!.toStringAsFixed(0)}',
+                    ),
+                  ],
+                  const SizedBox(height: 16),
+                  if (!isStarted) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: IniatoButton(
+                            label: 'Cancel',
+                            outlined: true,
+                            color: IniatoColors.error,
+                            onPressed: _isBusy ? null : _cancelRide,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          flex: 2,
+                          child: IniatoButton(
+                            label: 'Start ride',
+                            icon: Icons.play_arrow_rounded,
+                            isLoading: _isBusy,
+                            onPressed: _startRide,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ] else
+                    IniatoButton(
+                      label: 'Complete ride',
+                      icon: Icons.check_circle_outline_rounded,
+                      isLoading: _isBusy,
+                      onPressed: _completeRide,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
-import '../config/theme.dart';
+import '../config/design_system.dart';
 
-/// Animated ONLINE / OFFLINE toggle for the driver dashboard.
+/// Animated Online / Offline pill toggle matching Concept-C/03-rides-and-driver.png.
 class StatusToggle extends StatelessWidget {
   final bool isOnline;
   final bool isLoading;
@@ -19,62 +19,67 @@ class StatusToggle extends StatelessWidget {
     return GestureDetector(
       onTap: isLoading ? null : () => onChanged(!isOnline),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeInOut,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        padding: const EdgeInsets.fromLTRB(14, 6, 6, 6),
         decoration: BoxDecoration(
-          gradient: isOnline
-              ? const LinearGradient(
-                  colors: [Color(0xFF2E7D32), Color(0xFF4CAF50)],
-                )
-              : const LinearGradient(
-                  colors: [Color(0xFFB71C1C), Color(0xFFE53935)],
-                ),
-          borderRadius: BorderRadius.circular(DriverTheme.radiusLg),
-          boxShadow: [
-            BoxShadow(
-              color: (isOnline ? DriverTheme.online : DriverTheme.offline)
-                  .withValues(alpha: 0.35),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
-            ),
-          ],
+          color: isOnline ? IniatoColors.softMint : IniatoColors.background,
+          borderRadius: BorderRadius.circular(IniatoRadius.pill),
+          border: Border.all(
+            color: isOnline ? IniatoColors.brandGreen : IniatoColors.border,
+            width: 1.2,
+          ),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (isLoading)
-              const SizedBox(
-                width: 18,
-                height: 18,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: Colors.white,
-                ),
-              )
-            else
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 250),
-                child: Icon(
-                  isOnline ? Icons.wifi : Icons.wifi_off,
-                  key: ValueKey(isOnline),
-                  color: Colors.white,
-                  size: 20,
-                ),
+            Text(
+              isOnline ? 'Online' : 'Offline',
+              style: IniatoTypography.body.copyWith(
+                color: isOnline
+                    ? IniatoColors.primaryGreen
+                    : IniatoColors.textSecondary,
+                fontWeight: FontWeight.w700,
+                fontSize: 14,
               ),
-            const SizedBox(width: 8),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 250),
-              child: Text(
-                isOnline ? 'ONLINE' : 'OFFLINE',
-                key: ValueKey(isOnline),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontWeight: FontWeight.w700,
-                  fontSize: 14,
-                  letterSpacing: 1.2,
-                ),
+            ),
+            const SizedBox(width: 10),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 220),
+              width: 44,
+              height: 26,
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: isOnline
+                    ? IniatoColors.primaryGreen
+                    : IniatoColors.textHint,
+                borderRadius: BorderRadius.circular(IniatoRadius.pill),
               ),
+              child: isLoading
+                  ? const Center(
+                      child: SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      ),
+                    )
+                  : AnimatedAlign(
+                      duration: const Duration(milliseconds: 200),
+                      alignment: isOnline
+                          ? Alignment.centerRight
+                          : Alignment.centerLeft,
+                      child: Container(
+                        width: 20,
+                        height: 20,
+                        decoration: const BoxDecoration(
+                          color: Colors.white,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    ),
             ),
           ],
         ),

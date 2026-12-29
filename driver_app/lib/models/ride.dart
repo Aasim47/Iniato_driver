@@ -7,7 +7,8 @@ class Ride {
   final DateTime? requestedTime;
   final DateTime? startTime;
   final DateTime? endTime;
-  final String status; // REQUESTED, POOL_FORMING, ACCEPTED, STARTED, COMPLETED, CANCELLED
+  final String
+  status; // REQUESTED, POOL_FORMING, ACCEPTED, STARTED, COMPLETED, CANCELLED
   final List<RidePassenger> passengers;
 
   Ride({
@@ -34,10 +35,12 @@ class Ride {
       startTime: json['startTime'] != null
           ? DateTime.tryParse(json['startTime'])
           : null,
-      endTime:
-          json['endTime'] != null ? DateTime.tryParse(json['endTime']) : null,
+      endTime: json['endTime'] != null
+          ? DateTime.tryParse(json['endTime'])
+          : null,
       status: json['status'] ?? 'REQUESTED',
-      passengers: (json['passengers'] as List<dynamic>?)
+      passengers:
+          (json['passengers'] as List<dynamic>?)
               ?.map((p) => RidePassenger.fromJson(p))
               .toList() ??
           [],

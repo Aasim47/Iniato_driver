@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../config/theme.dart';
+import '../config/design_system.dart';
 
-/// Iniato Driver branded button with gradient, haptic, and scale animation.
+/// Reusable Iniato-branded primary/outlined/soft button (Concept C).
 class IniatoButton extends StatefulWidget {
   final String label;
   final VoidCallback? onPressed;
   final bool isLoading;
   final IconData? icon;
+  final IconData? trailingIcon;
   final bool outlined;
-  final Color? color;
+  final bool soft;
   final double? width;
+  final double height;
+  final Color? color;
 
   const IniatoButton({
     super.key,
@@ -18,9 +21,12 @@ class IniatoButton extends StatefulWidget {
     this.onPressed,
     this.isLoading = false,
     this.icon,
+    this.trailingIcon,
     this.outlined = false,
-    this.color,
+    this.soft = false,
     this.width,
+    this.height = 54,
+    this.color,
   });
 
   @override
@@ -29,127 +35,175 @@ class IniatoButton extends StatefulWidget {
 
 class _IniatoButtonState extends State<IniatoButton>
     with SingleTickerProviderStateMixin {
-  late AnimationController _ctrl;
-  late Animation<double> _scale;
+  late AnimationController _controller;
+  late Animation<double> _scaleAnim;
 
   @override
   void initState() {
     super.initState();
-    _ctrl = AnimationController(
+    _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 110),
-      reverseDuration: const Duration(milliseconds: 200),
+      duration: const Duration(milliseconds: 120),
+      reverseDuration: const Duration(milliseconds: 180),
     );
-    _scale = Tween(begin: 1.0, end: 0.95).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeOut),
-    );
+    _scaleAnim = Tween(
+      begin: 1.0,
+      end: 0.97,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
   }
 
   @override
   void dispose() {
-    _ctrl.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
-  void _down(_) {
+  void _onTapDown(TapDownDetails _) {
     if (widget.onPressed == null || widget.isLoading) return;
-    _ctrl.forward();
+    if (!MediaQuery.disableAnimationsOf(context)) {
+      _controller.forward();
+    }
     HapticFeedback.lightImpact();
   }
 
-  void _up(_) {
-    _ctrl.reverse();
+  void _onTapUp(TapUpDetails _) {
+    _controller.reverse();
     if (!widget.isLoading) widget.onPressed?.call();
   }
 
-  void _cancel() => _ctrl.reverse();
+  void _onTapCancel() => _controller.reverse();
 
   @override
   Widget build(BuildContext context) {
-    if (widget.outlined) return _outlined();
-    final bg = widget.color ?? DriverTheme.accent;
     final disabled = widget.onPressed == null || widget.isLoading;
+    final bg = widget.color ?? IniatoColors.primaryGreen;
 
-    return GestureDetector(
-      onTapDown: disabled ? null : _down,
-      onTapUp: disabled ? null : _up,
-      onTapCancel: _cancel,
-      child: ScaleTransition(
-        scale: _scale,
-        child: AnimatedOpacity(
-          opacity: disabled && !widget.isLoading ? 0.5 : 1.0,
-          duration: const Duration(milliseconds: 200),
+    if (widget.outlined) {
+      return GestureDetector(
+        onTapDown: disabled ? null : _onTapDown,
+        onTapUp: disabled ? null : _onTapUp,
+        onTapCancel: _onTapCancel,
+        child: ScaleTransition(
+          scale: _scaleAnim,
+          child: AnimatedOpacity(
+            opacity: disabled && !widget.isLoading ? 0.5 : 1.0,
+            duration: const Duration(milliseconds: 180),
+            child: Container(
+              width: widget.width ?? double.infinity,
+              constraints: BoxConstraints(minHeight: widget.height),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(IniatoRadius.button),
+                border: Border.all(color: bg, width: 1.5),
+              ),
+              child: _buildContent(bg),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (widget.soft) {
+      return GestureDetector(
+        onTapDown: disabled ? null : _onTapDown,
+        onTapUp: disabled ? null : _onTapUp,
+        onTapCancel: _onTapCancel,
+        child: ScaleTransition(
+          scale: _scaleAnim,
           child: Container(
             width: widget.width ?? double.infinity,
-            padding: const EdgeInsets.symmetric(vertical: 16),
+            constraints: BoxConstraints(minHeight: widget.height),
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-              gradient: LinearGradient(
-                colors: [bg, Color.lerp(bg, Colors.black, 0.2)!],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
+              color: IniatoColors.softMint,
+              borderRadius: BorderRadius.circular(IniatoRadius.button),
+            ),
+            child: _buildContent(bg),
+          ),
+        ),
+      );
+    }
+
+    return GestureDetector(
+      onTapDown: disabled ? null : _onTapDown,
+      onTapUp: disabled ? null : _onTapUp,
+      onTapCancel: _onTapCancel,
+      child: ScaleTransition(
+        scale: _scaleAnim,
+        child: AnimatedOpacity(
+          opacity: disabled && !widget.isLoading ? 0.5 : 1.0,
+          duration: const Duration(milliseconds: 180),
+          child: Container(
+            width: widget.width ?? double.infinity,
+            constraints: BoxConstraints(minHeight: widget.height),
+            padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(IniatoRadius.button),
               boxShadow: disabled
-                  ? []
+                  ? const []
                   : [
                       BoxShadow(
-                        color: bg.withValues(alpha: 0.38),
-                        blurRadius: 16,
-                        offset: const Offset(0, 6),
+                        color: bg.withValues(alpha: 0.22),
+                        blurRadius: 14,
+                        offset: const Offset(0, 5),
                       ),
                     ],
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (widget.isLoading)
-                  const SizedBox(
-                    height: 20,
-                    width: 20,
-                    child: CircularProgressIndicator(
-                        color: Colors.white70, strokeWidth: 2.5),
-                  )
-                else ...[
-                  if (widget.icon != null) ...[
-                    Icon(widget.icon, color: Colors.white, size: 20),
-                    const SizedBox(width: 8),
-                  ],
-                  Text(widget.label,
-                      style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.3)),
-                ],
-              ],
-            ),
+            child: _buildContent(Colors.white),
           ),
         ),
       ),
     );
   }
 
-  Widget _outlined() {
-    final c = widget.color ?? DriverTheme.accent;
-    return OutlinedButton.icon(
-      onPressed: widget.isLoading ? null : widget.onPressed,
-      icon: widget.icon != null
-          ? Icon(widget.icon, size: 18, color: c)
-          : const SizedBox.shrink(),
-      label: widget.isLoading
-          ? SizedBox(
-              height: 18,
-              width: 18,
-              child: CircularProgressIndicator(strokeWidth: 2, color: c))
-          : Text(widget.label),
-      style: OutlinedButton.styleFrom(
-        foregroundColor: c,
-        side: BorderSide(color: c, width: 1.5),
-        minimumSize: Size(widget.width ?? double.infinity, 52),
-        shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(DriverTheme.radiusMd)),
-        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-      ),
+  Widget _buildContent(Color fg) {
+    if (widget.isLoading) {
+      return Center(
+        child: SizedBox(
+          height: 22,
+          width: 22,
+          child: CircularProgressIndicator(strokeWidth: 2.5, color: fg),
+        ),
+      );
+    }
+
+    if (widget.trailingIcon != null) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          if (widget.icon != null) ...[
+            Icon(widget.icon, size: 20, color: fg),
+            const SizedBox(width: 8),
+          ],
+          const Spacer(),
+          Text(
+            widget.label,
+            style: IniatoTypography.button.copyWith(color: fg),
+          ),
+          const Spacer(),
+          Icon(widget.trailingIcon, size: 22, color: fg),
+        ],
+      );
+    }
+
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (widget.icon != null) ...[
+          Icon(widget.icon, size: 20, color: fg),
+          const SizedBox(width: 8),
+        ],
+        Flexible(
+          child: Text(
+            widget.label,
+            style: IniatoTypography.button.copyWith(color: fg),
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ],
     );
   }
 }

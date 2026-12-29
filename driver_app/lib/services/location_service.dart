@@ -39,15 +39,16 @@ class LocationService {
     int distanceFilter = 30, // more frequent for driver
   }) {
     _positionStream?.cancel();
-    _positionStream = gl.Geolocator.getPositionStream(
-      locationSettings: gl.LocationSettings(
-        accuracy: gl.LocationAccuracy.high,
-        distanceFilter: distanceFilter,
-      ),
-    ).listen((position) {
-      lastPosition = position;
-      onPosition(position);
-    });
+    _positionStream =
+        gl.Geolocator.getPositionStream(
+          locationSettings: gl.LocationSettings(
+            accuracy: gl.LocationAccuracy.high,
+            distanceFilter: distanceFilter,
+          ),
+        ).listen((position) {
+          lastPosition = position;
+          onPosition(position);
+        });
   }
 
   /// Stop tracking.

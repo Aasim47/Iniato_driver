@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../config/theme.dart';
+import 'package:flutter/services.dart';
+import '../config/design_system.dart';
 import '../services/auth_service.dart';
 import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
 import 'main_nav_screen.dart';
 
-/// OTP verification screen for driver login / registration.
+/// OTP verification screen for driver login / registration — Concept C.
 class OtpScreen extends StatefulWidget {
   final String phoneNumber;
   final bool isLogin;
@@ -21,10 +23,18 @@ class OtpScreen extends StatefulWidget {
 }
 
 class _OtpScreenState extends State<OtpScreen> {
-  final List<TextEditingController> _controllers =
-      List.generate(6, (_) => TextEditingController());
-  final List<FocusNode> _focusNodes = List.generate(6, (_) => FocusNode());
+  static const int _otpLength = 6;
+  final List<TextEditingController> _controllers = List.generate(
+    _otpLength,
+    (_) => TextEditingController(),
+  );
+  final List<FocusNode> _focusNodes = List.generate(
+    _otpLength,
+    (_) => FocusNode(),
+  );
+
   bool isLoading = false;
+  String? _errorText;
   int _resendCountdown = 30;
   Timer? _timer;
 
@@ -38,6 +48,10 @@ class _OtpScreenState extends State<OtpScreen> {
     _resendCountdown = 30;
     _timer?.cancel();
     _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
       if (_resendCountdown > 0) {
         setState(() => _resendCountdown--);
       } else {
@@ -48,14 +62,43 @@ class _OtpScreenState extends State<OtpScreen> {
 
   String get _otp => _controllers.map((c) => c.text).join();
 
-  Future<void> _verifyOtp() async {
-    final otp = _otp;
-    if (otp.length < 6) {
-      _showSnackBar('Please enter the full 6-digit OTP');
+  void _handleBoxChange(int index, String value) {
+    if (_errorText != null) setState(() => _errorText = null);
+
+    final digits = value.replaceAll(RegExp(r'\D'), '');
+    if (digits.length > 1) {
+      for (int i = 0; i < _otpLength; i++) {
+        _controllers[i].text = i < digits.length ? digits[i] : '';
+      }
+      _focusNodes[digits.length.clamp(0, _otpLength - 1)].requestFocus();
+      if (digits.length >= _otpLength) FocusScope.of(context).unfocus();
       return;
     }
 
-    setState(() => isLoading = true);
+    if (digits.isNotEmpty) {
+      _controllers[index].text = digits[0];
+      _controllers[index].selection = const TextSelection.collapsed(offset: 1);
+      if (index < _otpLength - 1) {
+        _focusNodes[index + 1].requestFocus();
+      } else {
+        FocusScope.of(context).unfocus();
+      }
+    } else if (index > 0) {
+      _focusNodes[index - 1].requestFocus();
+    }
+  }
+
+  Future<void> _verifyOtp() async {
+    final otp = _otp;
+    if (otp.length < _otpLength) {
+      setState(() => _errorText = 'Please enter the full 6-digit OTP');
+      return;
+    }
+
+    setState(() {
+      isLoading = true;
+      _errorText = null;
+    });
     try {
       final authResponse = await AuthService.verifyOtp(
         widget.phoneNumber,
@@ -64,7 +107,6 @@ class _OtpScreenState extends State<OtpScreen> {
       );
       if (!mounted) return;
       if (authResponse != null || !widget.isLogin) {
-        // For login, we get a token. For registration OTP, we just verified.
         if (widget.isLogin && authResponse != null) {
           Navigator.pushAndRemoveUntil(
             context,
@@ -72,14 +114,13 @@ class _OtpScreenState extends State<OtpScreen> {
             (route) => false,
           );
         } else if (!widget.isLogin) {
-          // Registration OTP verified — pop back to signup to complete
           Navigator.pop(context, true);
         }
       } else {
-        _showSnackBar('Invalid OTP. Please try again.');
+        setState(() => _errorText = 'Invalid OTP. Please try again.');
       }
     } catch (e) {
-      _showSnackBar('Error verifying OTP');
+      if (mounted) setState(() => _errorText = 'Error verifying OTP');
     } finally {
       if (mounted) setState(() => isLoading = false);
     }
@@ -89,11 +130,11 @@ class _OtpScreenState extends State<OtpScreen> {
     if (_resendCountdown > 0) return;
     await AuthService.sendOtp(widget.phoneNumber, isLogin: widget.isLogin);
     _startTimer();
-    if (mounted) _showSnackBar('OTP resent');
-  }
-
-  void _showSnackBar(String msg) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+    if (mounted) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('OTP resent')));
+    }
   }
 
   @override
@@ -111,128 +152,178 @@ class _OtpScreenState extends State<OtpScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration:
-            const BoxDecoration(gradient: DriverTheme.backgroundGradient),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: Container(
-              padding: const EdgeInsets.all(28),
-              decoration: DriverTheme.cardDecoration,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(
+            horizontal: IniatoSpacing.xxl,
+            vertical: IniatoSpacing.lg,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    decoration: BoxDecoration(
-                      color: DriverTheme.accent.withValues(alpha: 0.1),
-                      shape: BoxShape.circle,
+                  IconButton(
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: IniatoColors.textPrimary,
                     ),
-                    child: const Icon(
-                      Icons.lock_outline,
-                      size: 28,
-                      color: DriverTheme.accent,
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  const Text('Verify OTP', style: DriverTheme.heading),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Enter the 6-digit code sent to',
-                    style: DriverTheme.caption.copyWith(fontSize: 14),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    widget.phoneNumber,
-                    style: DriverTheme.body.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: DriverTheme.accent,
+                    style: IconButton.styleFrom(
+                      backgroundColor: IniatoColors.lightMint,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 28),
+                  const Spacer(),
+                  const IniatoLogo(height: 38),
+                ],
+              ),
+              const SizedBox(height: 32),
+              Container(
+                width: 56,
+                height: 56,
+                decoration: const BoxDecoration(
+                  color: IniatoColors.softMint,
+                  shape: BoxShape.circle,
+                ),
+                child: const Icon(
+                  Icons.sms_outlined,
+                  color: IniatoColors.primaryGreen,
+                  size: 28,
+                ),
+              ),
+              const SizedBox(height: 20),
+              const Text(
+                'Verify your number',
+                style: IniatoTypography.displayHeading,
+              ),
+              const SizedBox(height: 8),
+              RichText(
+                text: TextSpan(
+                  text: 'Enter the 6-digit code sent to ',
+                  style: IniatoTypography.secondary,
+                  children: [
+                    TextSpan(
+                      text: '+91 ${widget.phoneNumber}',
+                      style: IniatoTypography.secondary.copyWith(
+                        color: IniatoColors.textPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 32),
 
-                  // OTP Input boxes
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                    children: List.generate(6, (i) {
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final boxWidth =
+                      ((constraints.maxWidth - (_otpLength - 1) * 8) /
+                              _otpLength)
+                          .clamp(42.0, 54.0);
+                  return Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: List.generate(_otpLength, (i) {
                       return SizedBox(
-                        width: 44,
-                        height: 52,
+                        width: boxWidth,
+                        height: 58,
                         child: TextField(
                           controller: _controllers[i],
                           focusNode: _focusNodes[i],
+                          autofocus: i == 0,
                           keyboardType: TextInputType.number,
                           textAlign: TextAlign.center,
-                          maxLength: 1,
-                          style: const TextStyle(
-                            fontSize: 20,
-                            fontWeight: FontWeight.bold,
-                            color: DriverTheme.primary,
+                          style: IniatoTypography.sectionHeading.copyWith(
+                            fontSize: 22,
                           ),
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          onChanged: (v) => _handleBoxChange(i, v),
                           decoration: InputDecoration(
                             counterText: '',
                             filled: true,
-                            fillColor: DriverTheme.accent.withValues(alpha: 0.06),
+                            fillColor: IniatoColors.lightMint,
+                            contentPadding: EdgeInsets.zero,
                             enabledBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(
+                                IniatoRadius.input,
+                              ),
                               borderSide: BorderSide(
-                                color: DriverTheme.accent.withValues(alpha: 0.3),
+                                color: _errorText != null
+                                    ? IniatoColors.error
+                                    : IniatoColors.border,
+                                width: 1.5,
                               ),
                             ),
                             focusedBorder: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(
+                                IniatoRadius.input,
+                              ),
                               borderSide: const BorderSide(
-                                color: DriverTheme.accent,
+                                color: IniatoColors.primaryGreen,
                                 width: 2,
                               ),
                             ),
                           ),
-                          onChanged: (value) {
-                            if (value.isNotEmpty && i < 5) {
-                              _focusNodes[i + 1].requestFocus();
-                            } else if (value.isEmpty && i > 0) {
-                              _focusNodes[i - 1].requestFocus();
-                            }
-                            if (_otp.length == 6) {
-                              _verifyOtp();
-                            }
-                          },
                         ),
                       );
                     }),
-                  ),
-                  const SizedBox(height: 24),
+                  );
+                },
+              ),
 
-                  IniatoButton(
-                    label: 'Verify',
-                    onPressed: _verifyOtp,
-                    isLoading: isLoading,
-                    icon: Icons.verified,
+              if (_errorText != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
                   ),
-                  const SizedBox(height: 16),
-
-                  // Resend
-                  TextButton(
-                    onPressed: _resendCountdown == 0 ? _resendOtp : null,
-                    child: Text(
-                      _resendCountdown > 0
-                          ? 'Resend OTP in ${_resendCountdown}s'
-                          : 'Resend OTP',
-                      style: TextStyle(
-                        color: _resendCountdown > 0
-                            ? DriverTheme.textSecondary
-                            : DriverTheme.accent,
-                        fontWeight: FontWeight.w600,
-                      ),
+                  decoration: BoxDecoration(
+                    color: IniatoColors.softError,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    _errorText!,
+                    style: IniatoTypography.caption.copyWith(
+                      color: IniatoColors.error,
                     ),
                   ),
-                ],
+                ),
+              ],
+
+              const SizedBox(height: 28),
+              IniatoButton(
+                label: 'Verify & Continue',
+                trailingIcon: Icons.arrow_forward_rounded,
+                onPressed: _verifyOtp,
+                isLoading: isLoading,
+                height: 56,
               ),
-            ),
+              const SizedBox(height: 20),
+              Center(
+                child: _resendCountdown > 0
+                    ? Text(
+                        'Resend code in 00:${_resendCountdown.toString().padLeft(2, '0')}',
+                        style: IniatoTypography.secondary,
+                      )
+                    : TextButton(
+                        onPressed: _resendOtp,
+                        child: Text(
+                          'Resend OTP',
+                          style: IniatoTypography.body.copyWith(
+                            color: IniatoColors.primaryGreen,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+              ),
+            ],
           ),
         ),
       ),

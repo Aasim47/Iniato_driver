@@ -2,12 +2,13 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
-import '../config/theme.dart';
+import '../config/design_system.dart';
 import '../services/route_service.dart';
 import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
 import 'active_route_screen.dart';
 
-/// Screen to declare a new route — origin, destination, seats.
+/// Screen to declare a new route — origin, destination, seats (Concept C).
 class CreateRouteScreen extends StatefulWidget {
   final double currentLat;
   final double currentLng;
@@ -31,58 +32,119 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   bool _isLoading = false;
   bool _isSearching = false;
 
-  // Origin / Destination coordinates
   late final double _originLat = widget.currentLat;
   late final double _originLng = widget.currentLng;
-  final String _originLabel = 'Current Location';
+  final String _originLabel = 'Current location';
   double? _destLat;
   double? _destLng;
   String _destLabel = '';
 
-  // Search results
   List<Map<String, dynamic>> _searchResults = [];
 
+  @override
+  void dispose() {
+    _destinationController.dispose();
+    super.dispose();
+  }
+
   Future<void> _searchDestination(String query) async {
-    if (query.length < 3) {
+    if (query.trim().length < 3) {
       setState(() => _searchResults = []);
       return;
     }
 
     setState(() => _isSearching = true);
     try {
-      final url = Uri.parse(
-        '${ApiConfig.mapboxGeocodingBase}/${Uri.encodeComponent(query)}.json'
-        '?access_token=${ApiConfig.mapboxToken}'
-        '&proximity=${widget.currentLng},${widget.currentLat}'
-        '&limit=5',
+      final placesUrl = Uri.parse(
+        '${ApiConfig.googlePlacesAutocompleteBase}'
+        '?input=${Uri.encodeComponent(query)}'
+        '&components=country:in'
+        '&location=${widget.currentLat},${widget.currentLng}&radius=50000'
+        '&key=${ApiConfig.googleMapsApiKey}',
       );
-      final response = await http.get(url);
+      final response = await http.get(placesUrl);
+      List<Map<String, dynamic>> results = [];
+
       if (response.statusCode == 200) {
-        final data = jsonDecode(response.body);
-        final features = data['features'] as List<dynamic>? ?? [];
-        setState(() {
-          _searchResults = features.map<Map<String, dynamic>>((f) {
-            final coords = f['center'] as List;
+        final data = jsonDecode(response.body) as Map<String, dynamic>;
+        final predictions = data['predictions'] as List<dynamic>? ?? [];
+        results = predictions.map<Map<String, dynamic>>((p) {
+          return {'name': p['description'] ?? '', 'placeId': p['place_id']};
+        }).toList();
+      }
+
+      if (results.isEmpty) {
+        final geoUrl = Uri.parse(
+          '${ApiConfig.googleGeocodingBase}'
+          '?address=${Uri.encodeComponent(query)}'
+          '&components=country:IN&key=${ApiConfig.googleMapsApiKey}',
+        );
+        final geoResp = await http.get(geoUrl);
+        if (geoResp.statusCode == 200) {
+          final geoData = jsonDecode(geoResp.body) as Map<String, dynamic>;
+          final geoList = geoData['results'] as List<dynamic>? ?? [];
+          results = geoList.take(5).map<Map<String, dynamic>>((r) {
+            final loc = r['geometry']['location'] as Map<String, dynamic>;
             return {
-              'name': f['place_name'] ?? '',
-              'lng': coords[0],
-              'lat': coords[1],
+              'name': r['formatted_address'] ?? '',
+              'lat': loc['lat'],
+              'lng': loc['lng'],
             };
           }).toList();
-        });
+        }
+      }
+
+      if (mounted) {
+        setState(() => _searchResults = results);
       }
     } catch (_) {}
     if (mounted) setState(() => _isSearching = false);
   }
 
-  void _selectDestination(Map<String, dynamic> place) {
+  Future<void> _selectDestination(Map<String, dynamic> place) async {
+    double? lat = (place['lat'] as num?)?.toDouble();
+    double? lng = (place['lng'] as num?)?.toDouble();
+
+    if ((lat == null || lng == null) && place['placeId'] != null) {
+      setState(() => _isSearching = true);
+      try {
+        final detailsUrl = Uri.parse(
+          '${ApiConfig.googlePlaceDetailsBase}?place_id=${place['placeId']}'
+          '&fields=geometry&key=${ApiConfig.googleMapsApiKey}',
+        );
+        final resp = await http.get(detailsUrl);
+        if (resp.statusCode == 200) {
+          final data = jsonDecode(resp.body) as Map<String, dynamic>;
+          final loc =
+              data['result']?['geometry']?['location'] as Map<String, dynamic>?;
+          if (loc != null) {
+            lat = (loc['lat'] as num).toDouble();
+            lng = (loc['lng'] as num).toDouble();
+          }
+        }
+      } catch (_) {}
+      if (mounted) setState(() => _isSearching = false);
+    }
+
+    if (lat == null || lng == null) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not resolve destination coordinates'),
+          ),
+        );
+      }
+      return;
+    }
+
     setState(() {
-      _destLat = place['lat'];
-      _destLng = place['lng'];
-      _destLabel = place['name'];
-      _destinationController.text = place['name'];
+      _destLat = lat;
+      _destLng = lng;
+      _destLabel = place['name'] as String;
+      _destinationController.text = _destLabel;
       _searchResults = [];
     });
+    FocusScope.of(context).unfocus();
   }
 
   Future<void> _createRoute() async {
@@ -109,18 +171,21 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         Navigator.pushReplacement(
           context,
           MaterialPageRoute(
-            builder: (_) => ActiveRouteScreen(route: route, driverId: widget.driverId),
+            builder: (_) =>
+                ActiveRouteScreen(route: route, driverId: widget.driverId),
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Failed to create route')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Failed to create route')));
       }
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Error connecting to server')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Error connecting to server')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -129,174 +194,239 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Create Route'),
-        backgroundColor: DriverTheme.primary,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+      backgroundColor: Colors.white,
+      body: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // ─── Origin ───
-            Text('Origin', style: DriverTheme.subheading),
-            const SizedBox(height: 8),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: DriverTheme.accent.withValues(alpha: 0.06),
-                borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-                border: Border.all(color: DriverTheme.accent.withValues(alpha: 0.2)),
-              ),
+            // Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
               child: Row(
                 children: [
-                  Icon(Icons.trip_origin, color: DriverTheme.online, size: 20),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      _originLabel,
-                      style: DriverTheme.body,
+                  IconButton(
+                    icon: const Icon(
+                      Icons.arrow_back_rounded,
+                      color: IniatoColors.textPrimary,
                     ),
+                    onPressed: () => Navigator.pop(context),
                   ),
-                  Icon(Icons.my_location,
-                      color: DriverTheme.accent, size: 18),
+                  const SizedBox(width: 4),
+                  const Text(
+                    'Start new route',
+                    style: IniatoTypography.screenHeading,
+                  ),
                 ],
               ),
             ),
-            const SizedBox(height: 24),
 
-            // ─── Destination ───
-            Text('Destination', style: DriverTheme.subheading),
-            const SizedBox(height: 8),
-            TextField(
-              controller: _destinationController,
-              style: DriverTheme.body,
-              decoration: DriverTheme.inputDecoration(
-                'Search destination',
-                icon: Icons.location_on,
-              ),
-              onChanged: _searchDestination,
-            ),
-
-            // Search results dropdown
-            if (_searchResults.isNotEmpty)
-              Container(
-                margin: const EdgeInsets.only(top: 4),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: DriverTheme.cardShadow,
-                ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),
                 child: Column(
-                  children: _searchResults.map((place) {
-                    return ListTile(
-                      leading: const Icon(Icons.place,
-                          color: DriverTheme.accent, size: 20),
-                      title: Text(
-                        place['name'],
-                        style: DriverTheme.body.copyWith(fontSize: 14),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      dense: true,
-                      onTap: () => _selectDestination(place),
-                    );
-                  }).toList(),
-                ),
-              ),
-
-            if (_isSearching)
-              const Padding(
-                padding: EdgeInsets.all(12),
-                child: Center(
-                  child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                ),
-              ),
-
-            if (_destLabel.isNotEmpty && _searchResults.isEmpty) ...[
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: DriverTheme.online.withValues(alpha: 0.06),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.check_circle,
-                        color: DriverTheme.online, size: 18),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _destLabel,
-                        style: DriverTheme.caption.copyWith(
-                          color: DriverTheme.online,
-                          fontSize: 13,
-                        ),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    // Branded Origin -> Destination panel
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: IniatoColors.lightMint,
+                        borderRadius: BorderRadius.circular(IniatoRadius.card),
                       ),
+                      child: Row(
+                        children: [
+                          const IniatoRouteIndicator(
+                            lineHeight: 34,
+                            nodeSize: 13,
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        _originLabel,
+                                        style: IniatoTypography.body.copyWith(
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const Icon(
+                                      Icons.my_location_rounded,
+                                      size: 18,
+                                      color: IniatoColors.primaryGreen,
+                                    ),
+                                  ],
+                                ),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 10),
+                                  child: Divider(
+                                    height: 1,
+                                    color: IniatoColors.border,
+                                  ),
+                                ),
+                                TextField(
+                                  controller: _destinationController,
+                                  style: IniatoTypography.body,
+                                  onChanged: _searchDestination,
+                                  decoration: InputDecoration(
+                                    hintText: 'Enter route destination',
+                                    hintStyle: IniatoTypography.secondary,
+                                    isDense: true,
+                                    border: InputBorder.none,
+                                    contentPadding: EdgeInsets.zero,
+                                    suffixIcon:
+                                        _destinationController.text.isNotEmpty
+                                        ? IconButton(
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                              size: 18,
+                                              color: IniatoColors.textSecondary,
+                                            ),
+                                            onPressed: () {
+                                              _destinationController.clear();
+                                              setState(() {
+                                                _destLat = null;
+                                                _destLng = null;
+                                                _destLabel = '';
+                                                _searchResults = [];
+                                              });
+                                            },
+                                          )
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Autocomplete results
+                    if (_isSearching)
+                      const Padding(
+                        padding: EdgeInsets.all(20),
+                        child: Center(
+                          child: IniatoLoadingIndicator(
+                            message: 'Searching places...',
+                          ),
+                        ),
+                      )
+                    else if (_searchResults.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.only(top: 10),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(
+                            IniatoRadius.card,
+                          ),
+                          border: Border.all(color: IniatoColors.border),
+                          boxShadow: IniatoShadows.card,
+                        ),
+                        child: Column(
+                          children: _searchResults.map((place) {
+                            return ListTile(
+                              leading: const Icon(
+                                Icons.location_on_outlined,
+                                color: IniatoColors.primaryGreen,
+                                size: 20,
+                              ),
+                              title: Text(
+                                place['name'] as String,
+                                style: IniatoTypography.body.copyWith(
+                                  fontSize: 14,
+                                ),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: () => _selectDestination(place),
+                            );
+                          }).toList(),
+                        ),
+                      ),
+
+                    const SizedBox(height: 28),
+
+                    // Seat capacity selector
+                    const Text(
+                      'Available seats',
+                      style: IniatoTypography.sectionHeading,
+                    ),
+                    const SizedBox(height: 6),
+                    const Text(
+                      'Select how many passengers you can carry on this route',
+                      style: IniatoTypography.secondary,
+                    ),
+                    const SizedBox(height: 16),
+
+                    Container(
+                      padding: const EdgeInsets.all(16),
+                      decoration: BoxDecoration(
+                        color: IniatoColors.lightMint,
+                        borderRadius: BorderRadius.circular(IniatoRadius.card),
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              _buildSeatButton(Icons.remove_rounded, () {
+                                if (_totalSeats > 1) {
+                                  setState(() => _totalSeats--);
+                                }
+                              }),
+                              const SizedBox(width: 24),
+                              Container(
+                                width: 68,
+                                height: 68,
+                                decoration: BoxDecoration(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(18),
+                                  border: Border.all(
+                                    color: IniatoColors.brandGreen,
+                                    width: 1.5,
+                                  ),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    '$_totalSeats',
+                                    style: IniatoTypography.fareLarge,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 24),
+                              _buildSeatButton(Icons.add_rounded, () {
+                                if (_totalSeats < 6) {
+                                  setState(() => _totalSeats++);
+                                }
+                              }),
+                            ],
+                          ),
+                          const SizedBox(height: 14),
+                          IniatoSeatIndicator(
+                            availableSeats: _totalSeats,
+                            totalSeats: _totalSeats,
+                            showLabel: true,
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 32),
+
+                    IniatoButton(
+                      label: 'Publish route',
+                      trailingIcon: Icons.arrow_forward_rounded,
+                      onPressed: _createRoute,
+                      isLoading: _isLoading,
+                      height: 56,
                     ),
                   ],
                 ),
               ),
-            ],
-
-            const SizedBox(height: 28),
-
-            // ─── Seats ───
-            Text('Available Seats', style: DriverTheme.subheading),
-            const SizedBox(height: 12),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                _buildSeatButton(Icons.remove, () {
-                  if (_totalSeats > 1) setState(() => _totalSeats--);
-                }),
-                const SizedBox(width: 24),
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: DriverTheme.accent.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Center(
-                    child: Text(
-                      '$_totalSeats',
-                      style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w700,
-                        color: DriverTheme.accent,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 24),
-                _buildSeatButton(Icons.add, () {
-                  if (_totalSeats < 8) setState(() => _totalSeats++);
-                }),
-              ],
-            ),
-            const SizedBox(height: 12),
-            Center(
-              child: Text(
-                'Max passengers your vehicle can carry',
-                style: DriverTheme.caption,
-              ),
-            ),
-            const SizedBox(height: 32),
-
-            // ─── Create Button ───
-            IniatoButton(
-              label: 'Start Route',
-              onPressed: _createRoute,
-              isLoading: _isLoading,
-              icon: Icons.play_arrow,
             ),
           ],
         ),
@@ -305,24 +435,21 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   }
 
   Widget _buildSeatButton(IconData icon, VoidCallback onTap) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: DriverTheme.accent.withValues(alpha: 0.3)),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 8,
-              offset: const Offset(0, 2),
-            ),
-          ],
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: IniatoColors.border, width: 1.5),
+          ),
+          child: Icon(icon, color: IniatoColors.primaryGreen),
         ),
-        child: Icon(icon, color: DriverTheme.accent),
       ),
     );
   }

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import '../config/design_system.dart';
 import '../config/theme.dart';
 import '../services/auth_service.dart';
+import '../widgets/iniato_components.dart';
+import '../widgets/iniato_illustrations.dart';
 import 'login_screen.dart';
 import 'main_nav_screen.dart';
 
-/// Splash screen — animated logo, checks auth, routes accordingly.
+/// Driver Splash screen — Concept C (Modern Organic).
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
 
@@ -21,16 +24,19 @@ class _SplashScreenState extends State<SplashScreen>
   @override
   void initState() {
     super.initState();
+    DriverTheme.setSystemUI(dark: false);
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1500),
+      duration: const Duration(milliseconds: 900),
     );
-    _fadeAnim = Tween(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeIn),
-    );
-    _scaleAnim = Tween(begin: 0.8, end: 1.0).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.elasticOut),
-    );
+    _fadeAnim = Tween(
+      begin: 0.0,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOut));
+    _scaleAnim = Tween(
+      begin: 0.90,
+      end: 1.0,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
     _controller.forward();
     _checkAuth();
   }
@@ -47,7 +53,7 @@ class _SplashScreenState extends State<SplashScreen>
         transitionsBuilder: (_, animation, __, child) {
           return FadeTransition(opacity: animation, child: child);
         },
-        transitionDuration: const Duration(milliseconds: 500),
+        transitionDuration: const Duration(milliseconds: 350),
       ),
     );
   }
@@ -60,83 +66,64 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration:
-            const BoxDecoration(gradient: DriverTheme.backgroundGradient),
-        child: Center(
-          child: FadeTransition(
-            opacity: _fadeAnim,
-            child: ScaleTransition(
-              scale: _scaleAnim,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Logo icon
-                  Container(
-                    width: 100,
-                    height: 100,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.25),
-                          blurRadius: 24,
-                          offset: const Offset(0, 8),
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            const Spacer(flex: 2),
+            FadeTransition(
+              opacity: reduceMotion
+                  ? const AlwaysStoppedAnimation(1.0)
+                  : _fadeAnim,
+              child: ScaleTransition(
+                scale: reduceMotion
+                    ? const AlwaysStoppedAnimation(1.0)
+                    : _scaleAnim,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const IniatoLogo(height: 145),
+                    const SizedBox(height: 10),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: IniatoColors.softMint,
+                        borderRadius: BorderRadius.circular(IniatoRadius.pill),
+                      ),
+                      child: Text(
+                        'DRIVER PARTNER',
+                        style: IniatoTypography.caption.copyWith(
+                          color: IniatoColors.primaryGreen,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.4,
                         ),
-                      ],
+                      ),
                     ),
-                    child: const Icon(
-                      Icons.directions_car_rounded,
-                      size: 50,
-                      color: DriverTheme.primary,
+                    const SizedBox(height: 12),
+                    Text(
+                      'Drive smarter, earn together.',
+                      style: IniatoTypography.sectionHeading.copyWith(
+                        fontSize: 17,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 24),
-                  const Text(
-                    'Iniato',
-                    style: TextStyle(
-                      fontSize: 42,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                      letterSpacing: 2,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'DRIVER',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w700,
-                      color: DriverTheme.accentLight,
-                      letterSpacing: 6,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Drive smarter, earn together',
-                    style: TextStyle(
-                      fontSize: 15,
-                      color: Colors.white.withValues(alpha: 0.8),
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 48),
-                  SizedBox(
-                    width: 28,
-                    height: 28,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.5,
-                      color: Colors.white.withValues(alpha: 0.7),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
+            const Spacer(flex: 1),
+            SplashStreetScene(
+              height: (MediaQuery.sizeOf(context).height * 0.28).clamp(
+                170.0,
+                270.0,
+              ),
+            ),
+          ],
         ),
       ),
     );

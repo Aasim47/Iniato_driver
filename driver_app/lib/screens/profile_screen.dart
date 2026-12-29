@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
-import '../config/theme.dart';
+import '../config/design_system.dart';
 import '../models/driver_profile.dart';
 import '../services/auth_service.dart';
 import '../services/driver_service.dart';
 import '../widgets/iniato_button.dart';
+import '../widgets/iniato_components.dart';
 import '../widgets/iniato_text_field.dart';
 import '../widgets/status_toggle.dart';
 import 'login_screen.dart';
 
-/// Driver profile — view/edit info, status toggle, logout.
+/// Driver profile — Concept C.
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
 
@@ -27,19 +28,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final phoneController = TextEditingController();
   final vehicleController = TextEditingController();
   final licenseController = TextEditingController();
-  String _vehicleType = 'AUTO_RICKSHAW';
+  String _vehicleType = 'AUTO';
 
-  static const _vehicleTypes = [
-    'AUTO_RICKSHAW',
-    'BIKE',
-    'CAR',
-    'MINI_TRUCK',
-  ];
+  static const _vehicleTypes = ['AUTO', 'BIKE', 'CAB'];
 
   @override
   void initState() {
     super.initState();
     _loadProfile();
+  }
+
+  @override
+  void dispose() {
+    nameController.dispose();
+    phoneController.dispose();
+    vehicleController.dispose();
+    licenseController.dispose();
+    super.dispose();
   }
 
   Future<void> _loadProfile() async {
@@ -56,7 +61,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _vehicleType = profile.vehicleType;
         });
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg.isNotEmpty ? msg : 'Failed to load profile'),
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _isLoading = false);
   }
 
@@ -75,14 +89,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
           _profile = updated;
           _isEditing = false;
         });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Profile updated!')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('Profile updated!')));
       }
     } catch (_) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Failed to update profile')),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to update profile')),
+        );
+      }
     }
     if (mounted) setState(() => _isSaving = false);
   }
@@ -90,12 +106,22 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Future<void> _toggleStatus(bool online) async {
     setState(() => _isTogglingStatus = true);
     try {
-      final updated =
-          await DriverService.updateStatus(online ? 'ONLINE' : 'OFFLINE');
+      final updated = await DriverService.updateStatus(
+        online ? 'ONLINE' : 'OFFLINE',
+      );
       if (mounted && updated != null) {
         setState(() => _profile = updated);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (mounted) {
+        final msg = e.toString().replaceFirst('Exception: ', '');
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(msg.isNotEmpty ? msg : 'Failed to update status'),
+          ),
+        );
+      }
+    }
     if (mounted) setState(() => _isTogglingStatus = false);
   }
 
@@ -103,9 +129,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final confirm = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Logout?'),
-        content: const Text('Are you sure you want to logout?'),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(IniatoRadius.card),
+        ),
+        title: const Text('Logout?', style: IniatoTypography.sectionHeading),
+        content: const Text(
+          'Are you sure you want to logout?',
+          style: IniatoTypography.secondary,
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
@@ -114,7 +145,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ElevatedButton(
             onPressed: () => Navigator.pop(context, true),
             style: ElevatedButton.styleFrom(
-              backgroundColor: DriverTheme.error,
+              backgroundColor: IniatoColors.error,
+              minimumSize: const Size(100, 42),
             ),
             child: const Text('Logout'),
           ),
@@ -123,7 +155,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
 
     if (confirm != true) return;
-
     await AuthService.logout();
     if (mounted) {
       Navigator.pushAndRemoveUntil(
@@ -136,235 +167,297 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Profile'),
-        backgroundColor: DriverTheme.primary,
-        automaticallyImplyLeading: false,
-        actions: [
-          if (_profile != null && !_isEditing)
-            IconButton(
-              icon: const Icon(Icons.edit),
-              onPressed: () => setState(() => _isEditing = true),
-            ),
-        ],
-      ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator())
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                children: [
-                  // ─── Avatar & Status ───
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(24),
-                    decoration: BoxDecoration(
-                      gradient: DriverTheme.backgroundGradient,
-                      borderRadius:
-                          BorderRadius.circular(DriverTheme.radiusLg),
-                      boxShadow: DriverTheme.elevatedShadow,
-                    ),
-                    child: Column(
-                      children: [
-                        CircleAvatar(
-                          radius: 40,
-                          backgroundColor: Colors.white.withValues(alpha: 0.2),
-                          child: const Icon(
-                            Icons.person,
-                            size: 40,
-                            color: Colors.white,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          _profile?.fullName ?? 'Driver',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 22,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          _profile?.email ?? '',
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.7),
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        StatusToggle(
-                          isOnline: _profile?.isOnline ?? false,
-                          isLoading: _isTogglingStatus,
-                          onChanged: _toggleStatus,
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 24),
+    final name = _profile?.fullName ?? 'Driver';
+    final initial = name.isNotEmpty ? name[0].toUpperCase() : 'D';
 
-                  // ─── Profile Fields ───
-                  if (_isEditing) ...[
-                    IniatoTextField(
-                      controller: nameController,
-                      label: 'Full Name',
-                      icon: Icons.person,
-                    ),
-                    const SizedBox(height: 16),
-                    IniatoTextField(
-                      controller: phoneController,
-                      label: 'Phone Number',
-                      icon: Icons.phone,
-                      keyboardType: TextInputType.phone,
-                    ),
-                    const SizedBox(height: 16),
-                    IniatoTextField(
-                      controller: vehicleController,
-                      label: 'Vehicle Registration',
-                      icon: Icons.directions_car,
-                    ),
-                    const SizedBox(height: 16),
-                    IniatoTextField(
-                      controller: licenseController,
-                      label: 'License Number',
-                      icon: Icons.badge,
-                    ),
-                    const SizedBox(height: 16),
-                    // ─── Vehicle Type Dropdown ───
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(Icons.two_wheeler, color: DriverTheme.accent, size: 20),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                value: _vehicleType,
-                                isExpanded: true,
-                                items: _vehicleTypes.map((t) => DropdownMenuItem(
-                                  value: t,
-                                  child: Text(
-                                    t.replaceAll('_', ' '),
-                                    style: DriverTheme.body,
-                                  ),
-                                )).toList(),
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _vehicleType = v);
-                                },
+    return Scaffold(
+      backgroundColor: IniatoColors.background,
+      body: SafeArea(
+        child: _isLoading
+            ? const Center(
+                child: IniatoLoadingIndicator(message: 'Loading profile...'),
+              )
+            : SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Header row
+                    Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            'Profile',
+                            style: IniatoTypography.screenHeading,
+                          ),
+                        ),
+                        if (_profile != null && !_isEditing)
+                          TextButton.icon(
+                            onPressed: () => setState(() => _isEditing = true),
+                            icon: const Icon(
+                              Icons.edit_outlined,
+                              size: 18,
+                              color: IniatoColors.primaryGreen,
+                            ),
+                            label: Text(
+                              'Edit',
+                              style: IniatoTypography.secondary.copyWith(
+                                color: IniatoColors.primaryGreen,
+                                fontWeight: FontWeight.w700,
                               ),
                             ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+
+                    // Driver Header Card
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(IniatoRadius.card),
+                        border: Border.all(color: IniatoColors.border),
+                        boxShadow: IniatoShadows.card,
+                      ),
+                      child: Column(
+                        children: [
+                          Row(
+                            children: [
+                              CircleAvatar(
+                                radius: 32,
+                                backgroundColor: IniatoColors.softMint,
+                                child: Text(
+                                  initial,
+                                  style: IniatoTypography.screenHeading
+                                      .copyWith(
+                                        color: IniatoColors.primaryGreen,
+                                      ),
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      name,
+                                      style: IniatoTypography.sectionHeading,
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      _profile?.phoneNumber ?? '',
+                                      style: IniatoTypography.secondary,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const IniatoLogo(height: 28),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          const Divider(height: 1, color: IniatoColors.border),
+                          const SizedBox(height: 14),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                'Availability status',
+                                style: IniatoTypography.cardHeading,
+                              ),
+                              StatusToggle(
+                                isOnline: _profile?.isOnline ?? false,
+                                isLoading: _isTogglingStatus,
+                                onChanged: _toggleStatus,
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: IniatoButton(
-                            label: 'Cancel',
-                            outlined: true,
-                            onPressed: () {
-                              setState(() => _isEditing = false);
-                              nameController.text = _profile?.fullName ?? '';
-                              phoneController.text = _profile?.phoneNumber ?? '';
-                              vehicleController.text = _profile?.vehicleRegistration ?? '';
-                              licenseController.text = _profile?.licenseNumber ?? '';
-                              _vehicleType = _profile?.vehicleType ?? 'AUTO_RICKSHAW';
-                            },
+                    const SizedBox(height: 16),
+
+                    if (_isEditing) ...[
+                      IniatoTextField(
+                        controller: nameController,
+                        label: 'Full Name',
+                        icon: Icons.person_outline_rounded,
+                      ),
+                      const SizedBox(height: 14),
+                      IniatoTextField(
+                        controller: phoneController,
+                        label: 'Phone Number',
+                        icon: Icons.phone_outlined,
+                        keyboardType: TextInputType.phone,
+                      ),
+                      const SizedBox(height: 14),
+                      IniatoTextField(
+                        controller: vehicleController,
+                        label: 'Vehicle Registration',
+                        icon: Icons.electric_rickshaw_outlined,
+                      ),
+                      const SizedBox(height: 14),
+                      IniatoTextField(
+                        controller: licenseController,
+                        label: 'License Number',
+                        icon: Icons.badge_outlined,
+                      ),
+                      const SizedBox(height: 14),
+                      DropdownButtonFormField<String>(
+                        value: _vehicleType,
+                        style: IniatoTypography.body,
+                        decoration: InputDecoration(
+                          labelText: 'Vehicle Type',
+                          labelStyle: IniatoTypography.caption,
+                          prefixIcon: const Icon(
+                            Icons.electric_rickshaw_outlined,
+                            color: IniatoColors.primaryGreen,
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: IniatoButton(
-                            label: 'Save',
-                            onPressed: _saveProfile,
-                            isLoading: _isSaving,
-                            icon: Icons.save,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ] else ...[
-                    _buildInfoTile(Icons.phone, 'Phone',
-                        _profile?.phoneNumber ?? ''),
-                    _buildInfoTile(Icons.two_wheeler, 'Vehicle Type',
-                        (_profile?.vehicleType ?? 'AUTO_RICKSHAW').replaceAll('_', ' ')),
-                    _buildInfoTile(Icons.directions_car, 'Vehicle Reg.',
-                        _profile?.vehicleRegistration ?? ''),
-                    _buildInfoTile(Icons.badge, 'License',
-                        _profile?.licenseNumber ?? ''),
-                    // ─── Rating ───
-                    if ((_profile?.ratingCount ?? 0) > 0)
-                      Container(
-                        margin: const EdgeInsets.only(bottom: 12),
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.black.withValues(alpha: 0.04),
-                              blurRadius: 8,
-                              offset: const Offset(0, 2),
+                          filled: true,
+                          fillColor: Colors.white,
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              IniatoRadius.input,
                             ),
-                          ],
+                            borderSide: const BorderSide(
+                              color: IniatoColors.border,
+                              width: 1.5,
+                            ),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(
+                              IniatoRadius.input,
+                            ),
+                            borderSide: const BorderSide(
+                              color: IniatoColors.primaryGreen,
+                              width: 2,
+                            ),
+                          ),
                         ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 40, height: 40,
-                              decoration: BoxDecoration(
-                                color: Colors.amber.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(10),
+                        items: (_vehicleTypes.contains(_vehicleType)
+                                ? _vehicleTypes
+                                : [_vehicleType, ..._vehicleTypes])
+                            .map(
+                              (t) => DropdownMenuItem(
+                                value: t,
+                                child: Text(t.replaceAll('_', ' ')),
                               ),
-                              child: const Icon(Icons.star, color: Colors.amber, size: 22),
+                            )
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) setState(() => _vehicleType = v);
+                        },
+                      ),
+                      const SizedBox(height: 22),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Cancel',
+                              outlined: true,
+                              onPressed: () {
+                                setState(() => _isEditing = false);
+                                nameController.text = _profile?.fullName ?? '';
+                                phoneController.text =
+                                    _profile?.phoneNumber ?? '';
+                                vehicleController.text =
+                                    _profile?.vehicleRegistration ?? '';
+                                licenseController.text =
+                                    _profile?.licenseNumber ?? '';
+                                _vehicleType =
+                                    _profile?.vehicleType ?? 'AUTO';
+                              },
                             ),
-                            const SizedBox(width: 14),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('Rating', style: DriverTheme.caption.copyWith(fontSize: 12)),
-                                const SizedBox(height: 2),
-                                Row(
-                                  children: [
-                                    Text(
-                                      (_profile!.averageRating).toStringAsFixed(1),
-                                      style: DriverTheme.body.copyWith(fontWeight: FontWeight.w600),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Text(
-                                      '(${_profile!.ratingCount} reviews)',
-                                      style: DriverTheme.caption.copyWith(fontSize: 12),
-                                    ),
-                                  ],
-                                ),
-                              ],
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: IniatoButton(
+                              label: 'Save',
+                              icon: Icons.check_rounded,
+                              onPressed: _saveProfile,
+                              isLoading: _isSaving,
                             ),
-                          ],
+                          ),
+                        ],
+                      ),
+                    ] else ...[
+                      _buildInfoTile(
+                        Icons.electric_rickshaw_outlined,
+                        'Vehicle Type',
+                        (_profile?.vehicleType ?? 'AUTO_RICKSHAW').replaceAll(
+                          '_',
+                          ' ',
                         ),
                       ),
-                  ],
-                  const SizedBox(height: 32),
+                      _buildInfoTile(
+                        Icons.confirmation_number_outlined,
+                        'Vehicle Registration',
+                        _profile?.vehicleRegistration ?? '',
+                      ),
+                      _buildInfoTile(
+                        Icons.badge_outlined,
+                        'Driving License',
+                        _profile?.licenseNumber ?? '',
+                      ),
+                      if ((_profile?.ratingCount ?? 0) > 0)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(
+                              IniatoRadius.card,
+                            ),
+                            border: Border.all(color: IniatoColors.border),
+                            boxShadow: IniatoShadows.card,
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 42,
+                                height: 42,
+                                decoration: const BoxDecoration(
+                                  color: IniatoColors.softOrange,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: const Icon(
+                                  Icons.star_rounded,
+                                  color: IniatoColors.brandOrange,
+                                  size: 22,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Text(
+                                    'Rating',
+                                    style: IniatoTypography.caption,
+                                  ),
+                                  Text(
+                                    '${_profile!.averageRating.toStringAsFixed(1)} (${_profile!.ratingCount} reviews)',
+                                    style: IniatoTypography.cardHeading,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
 
-                  // ─── Logout ───
-                  IniatoButton(
-                    label: 'Logout',
-                    onPressed: _logout,
-                    outlined: true,
-                    color: DriverTheme.error,
-                    icon: Icons.logout,
-                  ),
-                ],
+                    const SizedBox(height: 24),
+                    IniatoButton(
+                      label: 'Log out',
+                      icon: Icons.logout_rounded,
+                      color: IniatoColors.error,
+                      outlined: true,
+                      onPressed: _logout,
+                    ),
+                  ],
+                ),
               ),
-            ),
+      ),
     );
   }
 
@@ -374,40 +467,34 @@ class _ProfileScreenState extends State<ProfileScreen> {
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(DriverTheme.radiusMd),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 8,
-            offset: const Offset(0, 2),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(IniatoRadius.card),
+        border: Border.all(color: IniatoColors.border),
+        boxShadow: IniatoShadows.card,
       ),
       child: Row(
         children: [
           Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: DriverTheme.accent.withValues(alpha: 0.08),
-              borderRadius: BorderRadius.circular(10),
+            width: 42,
+            height: 42,
+            decoration: const BoxDecoration(
+              color: IniatoColors.softMint,
+              shape: BoxShape.circle,
             ),
-            child: Icon(icon, color: DriverTheme.accent, size: 20),
+            child: Icon(icon, color: IniatoColors.primaryGreen, size: 20),
           ),
           const SizedBox(width: 14),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                label,
-                style: DriverTheme.caption.copyWith(fontSize: 12),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                value.isEmpty ? '—' : value,
-                style: DriverTheme.body.copyWith(fontWeight: FontWeight.w500),
-              ),
-            ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: IniatoTypography.caption),
+                const SizedBox(height: 2),
+                Text(
+                  value.isEmpty ? '—' : value,
+                  style: IniatoTypography.cardHeading,
+                ),
+              ],
+            ),
           ),
         ],
       ),

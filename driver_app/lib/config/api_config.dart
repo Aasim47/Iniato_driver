@@ -5,16 +5,22 @@ class ApiConfig {
   // Emulator : 'http://10.0.2.2:8081'
   // Real device : 'http://192.168.31.119:8081'
   // Windows desktop : 'http://localhost:8081'
-  static const String baseUrl = 'http://192.168.33.118:8081';
+  static const String baseUrl = 'https://iniato.duckdns.org';
 
   // WebSocket (STOMP over SockJS)
-  static const String wsUrl = 'http://192.168.33.118:8081/ws/driver-location';
+  static const String wsUrl = 'https://iniato.duckdns.org/ws/driver-location';
 
-  // Mapbox
-  static const String mapboxToken =
-      'pk.eyJ1IjoiaW10aWZheiIsImEiOiJjbWprN3U3bGUwMTJ1M2twZ2s3bG45MWFpIn0.hNw5ey_P0O2t2VPMw-Ss2A';
-  static const String mapboxGeocodingBase =
-      'https://api.mapbox.com/geocoding/v5/mapbox.places';
+  // Google Maps
+  static const String googleMapsApiKey =
+      'AIzaSyBKnz2xdZbyfVFFq1AyRoz1svVXAPuyzbI';
+  static const String googleGeocodingBase =
+      'https://maps.googleapis.com/maps/api/geocode/json';
+  static const String googlePlacesAutocompleteBase =
+      'https://maps.googleapis.com/maps/api/place/autocomplete/json';
+  static const String googlePlaceDetailsBase =
+      'https://maps.googleapis.com/maps/api/place/details/json';
+  static const String googleDirectionsBase =
+      'https://maps.googleapis.com/maps/api/directions/json';
 
   // ─── Auth ───────────────────────────────────────────────────────────────
   static const String registerSendOtp = '/api/auth/register/driver/send-otp';
@@ -37,10 +43,8 @@ class ApiConfig {
   static String updateRouteLocation(int routeId) =>
       '/api/routes/$routeId/update-location';
   static String addRouteStop(int routeId) => '/api/routes/$routeId/add-stop';
-  static String completeRoute(int routeId) =>
-      '/api/routes/$routeId/complete';
-  static String cancelRoute(int routeId) =>
-      '/api/routes/$routeId/cancel';
+  static String completeRoute(int routeId) => '/api/routes/$routeId/complete';
+  static String cancelRoute(int routeId) => '/api/routes/$routeId/cancel';
 
   // ─── Rides ──────────────────────────────────────────────────────────────
   static String startRide(int rideId) => '/api/rides/$rideId/start';
@@ -48,8 +52,7 @@ class ApiConfig {
       '/api/rides/$rideId/requests';
   static String acceptPassengerRequest(int rideId, int requestId) =>
       '/api/rides/$rideId/requests/$requestId/accept';
-  static String ridePassengers(int rideId) =>
-      '/api/rides/$rideId/passengers';
+  static String ridePassengers(int rideId) => '/api/rides/$rideId/passengers';
   static String dropPassenger(int rideId, int passengerId) =>
       '/api/rides/$rideId/passengers/$passengerId/drop';
 
@@ -61,4 +64,19 @@ class ApiConfig {
   static const String emergencyContact = '/api/safety/emergency-contact';
   static const String sos = '/api/safety/sos';
   static String shareTrip(int rideId) => '/api/safety/share-trip/$rideId';
+
+  // ─── Direct Rides (Point-to-Point) ──────────────────────────────────────
+  static const String directRidesAvailable =
+      '/api/driver/direct-rides/available';
+  static const String directRidesMyRides = '/api/driver/direct-rides/my-rides';
+  static String directRideAccept(int rideId) =>
+      '/api/driver/direct-rides/$rideId/accept';
+  static String directRideDecline(int rideId) =>
+      '/api/driver/direct-rides/$rideId/decline';
+  static String directRideStart(int rideId) =>
+      '/api/driver/direct-rides/$rideId/start';
+  static String directRideComplete(int rideId) =>
+      '/api/driver/direct-rides/$rideId/complete';
+  static String directRideCancel(int rideId) =>
+      '/api/driver/direct-rides/$rideId/cancel';
 }
