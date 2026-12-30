@@ -7,7 +7,7 @@ class DriverProfile {
   final String vehicleRegistration;
   final String licenseNumber;
 
-  /// e.g. AUTO_RICKSHAW, BIKE, CAR, MINI_TRUCK
+  /// e.g. AUTO, BIKE, CAB
   final String vehicleType;
   final String status; // ONLINE or OFFLINE
   final double averageRating;
@@ -20,7 +20,7 @@ class DriverProfile {
     required this.phoneNumber,
     required this.vehicleRegistration,
     required this.licenseNumber,
-    this.vehicleType = 'AUTO_RICKSHAW',
+    this.vehicleType = 'AUTO',
     required this.status,
     this.averageRating = 0.0,
     this.ratingCount = 0,
@@ -34,10 +34,10 @@ class DriverProfile {
       phoneNumber: json['phoneNumber'] ?? '',
       vehicleRegistration: json['vehicleRegistration'] ?? '',
       licenseNumber: json['licenseNumber'] ?? '',
-      vehicleType: json['vehicleType'] ?? 'AUTO_RICKSHAW',
+      vehicleType: json['vehicleType'] ?? 'AUTO',
       status: json['status'] ?? 'OFFLINE',
-      averageRating: (json['averageRating'] ?? 0).toDouble(),
-      ratingCount: json['ratingCount'] ?? 0,
+      averageRating: (json['averageRating'] as num? ?? 0).toDouble(),
+      ratingCount: (json['ratingCount'] as num? ?? 0).toInt(),
     );
   }
 

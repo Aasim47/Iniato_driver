@@ -41,16 +41,25 @@ class ApiService {
     return prefs.getString(_refreshKey);
   }
 
+  static const Duration _timeout = Duration(seconds: 20);
+  static Future<bool>? _refreshFuture;
+
   /// Silently exchange the refresh token for a new access token.
-  /// Returns true if successful, false if refresh token is expired (user must re-login).
-  static Future<bool> refreshAccessToken() async {
+  /// Single-flight locked so concurrent 401s share one refresh call.
+  static Future<bool> refreshAccessToken() {
+    _refreshFuture ??= _doRefresh().whenComplete(() => _refreshFuture = null);
+    return _refreshFuture!;
+  }
+
+  static Future<bool> _doRefresh() async {
     final refreshToken = await getRefreshToken();
-    if (refreshToken == null) return false;
+    if (refreshToken == null || refreshToken.isEmpty) return false;
     try {
+      final encoded = Uri.encodeQueryComponent(refreshToken);
       final url = Uri.parse(
-        '${ApiConfig.baseUrl}${ApiConfig.refreshToken}?refreshToken=$refreshToken',
+        '${ApiConfig.baseUrl}${ApiConfig.refreshToken}?refreshToken=$encoded',
       );
-      final response = await http.post(url);
+      final response = await http.post(url).timeout(_timeout);
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
         await saveToken(data['token'] as String);
@@ -58,6 +67,9 @@ class ApiService {
           await saveRefreshToken(data['refreshToken'] as String);
         }
         return true;
+      }
+      if (response.statusCode == 400 || response.statusCode == 401) {
+        await clearToken();
       }
     } catch (_) {}
     return false;
@@ -80,9 +92,13 @@ class ApiService {
 
   static Future<http.Response> get(String path, {bool auth = true}) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
-    var response = await http.get(url, headers: await _headers(auth: auth));
+    var response = await http
+        .get(url, headers: await _headers(auth: auth))
+        .timeout(_timeout);
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.get(url, headers: await _headers(auth: auth));
+      response = await http
+          .get(url, headers: await _headers(auth: auth))
+          .timeout(_timeout);
     }
     return response;
   }
@@ -94,17 +110,13 @@ class ApiService {
   }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.post(
-      url,
-      headers: await _headers(auth: auth),
-      body: encodedBody,
-    );
+    var response = await http
+        .post(url, headers: await _headers(auth: auth), body: encodedBody)
+        .timeout(_timeout);
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.post(
-        url,
-        headers: await _headers(auth: auth),
-        body: encodedBody,
-      );
+      response = await http
+          .post(url, headers: await _headers(auth: auth), body: encodedBody)
+          .timeout(_timeout);
     }
     return response;
   }
@@ -116,17 +128,13 @@ class ApiService {
   }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.put(
-      url,
-      headers: await _headers(auth: auth),
-      body: encodedBody,
-    );
+    var response = await http
+        .put(url, headers: await _headers(auth: auth), body: encodedBody)
+        .timeout(_timeout);
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.put(
-        url,
-        headers: await _headers(auth: auth),
-        body: encodedBody,
-      );
+      response = await http
+          .put(url, headers: await _headers(auth: auth), body: encodedBody)
+          .timeout(_timeout);
     }
     return response;
   }
@@ -138,30 +146,31 @@ class ApiService {
   }) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
     final encodedBody = body != null ? jsonEncode(body) : null;
-    var response = await http.patch(
-      url,
-      headers: await _headers(auth: auth),
-      body: encodedBody,
-    );
+    var response = await http
+        .patch(url, headers: await _headers(auth: auth), body: encodedBody)
+        .timeout(_timeout);
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.patch(
-        url,
-        headers: await _headers(auth: auth),
-        body: encodedBody,
-      );
+      response = await http
+          .patch(url, headers: await _headers(auth: auth), body: encodedBody)
+          .timeout(_timeout);
     }
     return response;
   }
 
   static Future<http.Response> delete(String path, {bool auth = true}) async {
     final url = Uri.parse('${ApiConfig.baseUrl}$path');
-    var response = await http.delete(url, headers: await _headers(auth: auth));
+    var response = await http
+        .delete(url, headers: await _headers(auth: auth))
+        .timeout(_timeout);
     if (response.statusCode == 401 && auth && await refreshAccessToken()) {
-      response = await http.delete(url, headers: await _headers(auth: auth));
+      response = await http
+          .delete(url, headers: await _headers(auth: auth))
+          .timeout(_timeout);
     }
     return response;
   }
 
-  /// GET an external URL (e.g. Mapbox geocoding) without auth headers.
-  static Future<http.Response> getExternal(Uri url) => http.get(url);
+  /// GET an external URL (e.g. Google Maps) without auth headers.
+  static Future<http.Response> getExternal(Uri url) =>
+      http.get(url).timeout(_timeout);
 }

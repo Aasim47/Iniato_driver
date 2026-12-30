@@ -18,7 +18,7 @@ class AuthService {
     return response.statusCode == 200;
   }
 
-  /// Verify OTP. Returns AuthResponse on success (for login), null on failure.
+  /// Verify OTP. Returns AuthResponse on login success, null on failure.
   static Future<AuthResponse?> verifyOtp(
     String phone,
     String otp, {
@@ -38,7 +38,6 @@ class AuthService {
         if (data is Map<String, dynamic> && data.containsKey('token')) {
           final authResponse = AuthResponse.fromJson(data);
           await ApiService.saveToken(authResponse.token);
-          // Save refresh token for silent renewal
           if (authResponse.refreshToken != null &&
               authResponse.refreshToken!.isNotEmpty) {
             await ApiService.saveRefreshToken(authResponse.refreshToken!);
@@ -46,10 +45,20 @@ class AuthService {
           return authResponse;
         }
       } catch (_) {
-        // OTP verified but no token (registration flow)
+        // Non-JSON response (e.g. registration plain-text 200)
       }
     }
     return null;
+  }
+
+  /// Verify registration OTP. Returns true strictly on HTTP 200.
+  static Future<bool> verifyRegistrationOtp(String phone, String otp) async {
+    final response = await ApiService.post(
+      ApiConfig.registerVerifyOtp,
+      body: {'phoneNumber': phone, 'otp': otp},
+      auth: false,
+    );
+    return response.statusCode == 200;
   }
 
   // ─── Registration ───

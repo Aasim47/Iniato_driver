@@ -75,11 +75,13 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
 
   Future<void> _initTracking() async {
     final position = await _locationService.getCurrentPosition();
-    if (position != null && mounted)
+    if (position != null && mounted) {
       setState(() => _currentPosition = position);
+      _sendLocationUpdate(position);
+    }
 
     _locationService.startTracking(
-      distanceFilter: 20,
+      distanceFilter: 10,
       onPosition: (pos) {
         if (mounted) {
           setState(() => _currentPosition = pos);
@@ -88,7 +90,8 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
       },
     );
 
-    _locationUpdateTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+    _locationUpdateTimer?.cancel();
+    _locationUpdateTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_currentPosition != null) {
         _sendLocationUpdate(_currentPosition!);
         RouteService.updateLocation(
@@ -144,6 +147,18 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
                 status: 'CONFIRMED',
               );
               setState(() => _pendingDropOffPassenger = match);
+            } else if (type == 'REQUEST_CANCELLED') {
+              final cancelledReqId = data['requestId']?.toString();
+              if (cancelledReqId != null &&
+                  _pendingRequest?['requestId']?.toString() ==
+                      cancelledReqId) {
+                setState(() {
+                  _pendingRequest = null;
+                  _pendingPickupAddress = null;
+                  _pendingDropAddress = null;
+                });
+              }
+              _loadPassengers();
             } else {
               _resolveAddressesAndShow(data);
             }
@@ -174,6 +189,32 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
         }
 
         if (_route.rideId != null) {
+          // Immediately push current position when socket connects so waiting
+          // riders don't have to wait for the next GPS tick.
+          if (_currentPosition != null) {
+            _sendLocationUpdate(_currentPosition!);
+          }
+          _wsService.subscribeToPassengerLocations(_route.rideId!, (data) {
+            if (!mounted) return;
+            final pId = data['passengerId']?.toString() ?? 'rider';
+            final lat = (data['latitude'] as num?)?.toDouble();
+            final lng = (data['longitude'] as num?)?.toDouble();
+            if (lat == null || lng == null || (lat == 0 && lng == 0)) return;
+            final markerId = MarkerId('passenger_$pId');
+            setState(() {
+              _markers.removeWhere((m) => m.markerId == markerId);
+              _markers.add(
+                Marker(
+                  markerId: markerId,
+                  position: LatLng(lat, lng),
+                  infoWindow: const InfoWindow(title: 'Rider (live)'),
+                  icon: BitmapDescriptor.defaultMarkerWithHue(
+                    BitmapDescriptor.hueViolet,
+                  ),
+                ),
+              );
+            });
+          });
           _wsService.subscribeToRide(_route.rideId!, (data) {
             if (!mounted) return;
             final type = data['type'] as String?;
@@ -218,10 +259,14 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     final dropLat = (data['dropLat'] as num?)?.toDouble();
     final dropLng = (data['dropLng'] as num?)?.toDouble();
 
-    String pickupAddr =
-        '${pickupLat?.toStringAsFixed(4)}, ${pickupLng?.toStringAsFixed(4)}';
-    String dropAddr =
-        '${dropLat?.toStringAsFixed(4)}, ${dropLng?.toStringAsFixed(4)}';
+    final pickupAddrText = (pickupLat != null && pickupLng != null)
+        ? '${pickupLat.toStringAsFixed(4)}, ${pickupLng.toStringAsFixed(4)}'
+        : 'Pickup location';
+    final dropAddrText = (dropLat != null && dropLng != null)
+        ? '${dropLat.toStringAsFixed(4)}, ${dropLng.toStringAsFixed(4)}'
+        : 'Drop location';
+    String pickupAddr = pickupAddrText;
+    String dropAddr = dropAddrText;
 
     if (pickupLat != null && pickupLng != null) {
       pickupAddr = await RouteService.reverseGeocode(pickupLat, pickupLng);
@@ -243,22 +288,24 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     final rideId = int.tryParse(request['rideId']?.toString() ?? '');
     final requestId = int.tryParse(request['requestId']?.toString() ?? '');
     if (rideId == null || requestId == null) return;
-    setState(() {
-      _pendingRequest = null;
-      _pendingPickupAddress = null;
-      _pendingDropAddress = null;
-    });
     final success = await RouteService.acceptPassengerRequest(
       rideId,
       requestId,
     );
     if (mounted) {
+      if (success) {
+        setState(() {
+          _pendingRequest = null;
+          _pendingPickupAddress = null;
+          _pendingDropAddress = null;
+        });
+        _loadPassengers();
+      }
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(success ? 'Rider accepted!' : 'Failed to accept rider'),
         ),
       );
-      if (success) _loadPassengers();
     }
   }
 
@@ -329,11 +376,9 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   }
 
   void _sendLocationUpdate(gl.Position pos) {
-    if (_wsService.isConnected &&
-        widget.driverId != null &&
-        _route.rideId != null) {
+    if (_wsService.isConnected && _route.rideId != null) {
       _wsService.sendLocationUpdate(
-        driverId: widget.driverId!,
+        driverId: widget.driverId ?? 0,
         latitude: pos.latitude,
         longitude: pos.longitude,
         rideId: _route.rideId!,

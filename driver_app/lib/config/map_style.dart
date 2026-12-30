@@ -29,6 +29,7 @@ List<LatLng> decodeGooglePolyline(String encoded) {
     int result = 0;
     int b;
     do {
+      if (index >= encoded.length) return points;
       b = encoded.codeUnitAt(index++) - 63;
       result |= (b & 0x1f) << shift;
       shift += 5;
@@ -39,6 +40,7 @@ List<LatLng> decodeGooglePolyline(String encoded) {
     shift = 0;
     result = 0;
     do {
+      if (index >= encoded.length) return points;
       b = encoded.codeUnitAt(index++) - 63;
       result |= (b & 0x1f) << shift;
       shift += 5;

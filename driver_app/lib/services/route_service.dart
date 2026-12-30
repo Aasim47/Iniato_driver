@@ -141,7 +141,7 @@ class RouteService {
     try {
       await ApiService.patch(
         '/api/routes/$routeId/update-location',
-        body: {'latitude': lat, 'longitude': lng},
+        body: {'routeId': routeId.toString(), 'lat': lat, 'lng': lng},
       );
     } catch (_) {}
   }

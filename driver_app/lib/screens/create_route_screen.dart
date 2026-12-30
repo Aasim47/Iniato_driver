@@ -270,7 +270,20 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
                                 TextField(
                                   controller: _destinationController,
                                   style: IniatoTypography.body,
-                                  onChanged: _searchDestination,
+                                  onChanged: (value) {
+                                    if (value != _destLabel &&
+                                        (_destLat != null ||
+                                            _destLng != null)) {
+                                      setState(() {
+                                        _destLat = null;
+                                        _destLng = null;
+                                        _destLabel = '';
+                                      });
+                                    } else {
+                                      setState(() {});
+                                    }
+                                    _searchDestination(value);
+                                  },
                                   decoration: InputDecoration(
                                     hintText: 'Enter route destination',
                                     hintStyle: IniatoTypography.secondary,

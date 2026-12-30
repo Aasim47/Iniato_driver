@@ -20,7 +20,7 @@ class DriverService {
     required String phoneNumber,
     required String vehicleRegistration,
     required String licenseNumber,
-    String vehicleType = 'AUTO_RICKSHAW',
+    String vehicleType = 'AUTO',
   }) async {
     final response = await ApiService.put(
       ApiConfig.driverProfile,

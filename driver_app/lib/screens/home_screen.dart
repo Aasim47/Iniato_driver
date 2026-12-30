@@ -98,6 +98,12 @@ class _HomeScreenState extends State<HomeScreen> {
         );
         _pollDirectRides();
       }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not accept ride. Try again.')),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isActingOnDirect = false);
     }

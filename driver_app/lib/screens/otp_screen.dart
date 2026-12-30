@@ -100,24 +100,33 @@ class _OtpScreenState extends State<OtpScreen> {
       _errorText = null;
     });
     try {
-      final authResponse = await AuthService.verifyOtp(
-        widget.phoneNumber,
-        otp,
-        isLogin: widget.isLogin,
-      );
-      if (!mounted) return;
-      if (authResponse != null || !widget.isLogin) {
-        if (widget.isLogin && authResponse != null) {
+      if (widget.isLogin) {
+        final authResponse = await AuthService.verifyOtp(
+          widget.phoneNumber,
+          otp,
+          isLogin: true,
+        );
+        if (!mounted) return;
+        if (authResponse != null) {
           Navigator.pushAndRemoveUntil(
             context,
             MaterialPageRoute(builder: (_) => const MainNavScreen()),
             (route) => false,
           );
-        } else if (!widget.isLogin) {
-          Navigator.pop(context, true);
+        } else {
+          setState(() => _errorText = 'Invalid OTP. Please try again.');
         }
       } else {
-        setState(() => _errorText = 'Invalid OTP. Please try again.');
+        final verified = await AuthService.verifyRegistrationOtp(
+          widget.phoneNumber,
+          otp,
+        );
+        if (!mounted) return;
+        if (verified) {
+          Navigator.pop(context, true);
+        } else {
+          setState(() => _errorText = 'Invalid OTP. Please try again.');
+        }
       }
     } catch (e) {
       if (mounted) setState(() => _errorText = 'Error verifying OTP');

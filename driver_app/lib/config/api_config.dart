@@ -58,7 +58,7 @@ class ApiConfig {
 
   // ─── Payments ───────────────────────────────────────────────────────────
   static String confirmCashPayment(int rideId, int passengerId) =>
-      '/api/payments/cash/confirm/$rideId/$passengerId';
+      '/api/rides/$rideId/passengers/$passengerId/confirm-cash';
 
   // ─── Safety ─────────────────────────────────────────────────────────────
   static const String emergencyContact = '/api/safety/emergency-contact';

@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart' as gl;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
@@ -9,6 +11,8 @@ import '../config/design_system.dart';
 import '../config/map_style.dart';
 import '../models/direct_ride.dart';
 import '../services/direct_ride_service.dart';
+import '../services/location_service.dart';
+import '../services/websocket_service.dart';
 import '../widgets/iniato_button.dart';
 import '../widgets/iniato_components.dart';
 
@@ -27,6 +31,11 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
   GoogleMapController? _mapController;
   final Set<Marker> _markers = {};
   final Set<Polyline> _polylines = {};
+  final LocationService _locationService = LocationService();
+  final WebSocketService _wsService = WebSocketService();
+  gl.Position? _currentPosition;
+  Timer? _locationTimer;
+  Timer? _wsReconnectTimer;
   bool _isBusy = false;
 
   @override
@@ -54,6 +63,105 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
           ),
         ),
       );
+    _initLiveTracking();
+    _connectWebSocket();
+  }
+
+  Future<void> _initLiveTracking() async {
+    final pos = await _locationService.getCurrentPosition();
+    if (pos != null && mounted) {
+      _currentPosition = pos;
+      _sendDirectLocation(pos);
+    }
+
+    _locationService.startTracking(
+      distanceFilter: 10,
+      onPosition: (p) {
+        if (!mounted) return;
+        _currentPosition = p;
+        _sendDirectLocation(p);
+      },
+    );
+
+    _locationTimer?.cancel();
+    _locationTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_currentPosition != null) {
+        _sendDirectLocation(_currentPosition!);
+      }
+    });
+  }
+
+  void _connectWebSocket() {
+    _wsService.connect(
+      onConnected: () {
+        _wsReconnectTimer?.cancel();
+        if (_currentPosition != null) {
+          _sendDirectLocation(_currentPosition!);
+        }
+        _wsService.subscribeToDirectRide(
+          _ride.id,
+          onPassengerLocation: (data) {
+            if (!mounted) return;
+            final lat = (data['latitude'] as num?)?.toDouble();
+            final lng = (data['longitude'] as num?)?.toDouble();
+            if (lat == null || lng == null || (lat == 0 && lng == 0)) return;
+            final markerId = const MarkerId('rider_live');
+            setState(() {
+              _markers.removeWhere((m) => m.markerId == markerId);
+              _markers.add(
+                Marker(
+                  markerId: markerId,
+                  position: LatLng(lat, lng),
+                  infoWindow: InfoWindow(
+                    title: _ride.passengerName ?? 'Rider (live)',
+                  ),
+                  icon: BitmapDescriptor.defaultMarkerWithHue(
+                    BitmapDescriptor.hueViolet,
+                  ),
+                ),
+              );
+            });
+          },
+          onCancelled: (_) {
+            if (!mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Ride was cancelled by the rider'),
+                backgroundColor: Colors.red,
+              ),
+            );
+            Navigator.pop(context, false);
+          },
+        );
+      },
+      onDisconnected: () {
+        _wsReconnectTimer?.cancel();
+        _wsReconnectTimer = Timer(const Duration(seconds: 4), () {
+          if (mounted) _connectWebSocket();
+        });
+      },
+    );
+  }
+
+  void _sendDirectLocation(gl.Position pos) {
+    if (_wsService.isConnected) {
+      _wsService.sendDirectRideLocationUpdate(
+        driverId: _ride.driverId,
+        latitude: pos.latitude,
+        longitude: pos.longitude,
+        rideId: _ride.id,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _locationTimer?.cancel();
+    _wsReconnectTimer?.cancel();
+    _locationService.dispose();
+    _wsService.dispose();
+    _mapController?.dispose();
+    super.dispose();
   }
 
   void _onMapCreated(GoogleMapController controller) {
@@ -155,6 +263,10 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
           ),
         );
         Navigator.pop(context, true);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Failed to complete ride')),
+        );
       }
     } catch (_) {
       if (mounted) {
@@ -168,6 +280,29 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
   }
 
   Future<void> _cancelRide() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel Ride?'),
+        content: const Text(
+          'Are you sure you want to cancel this direct ride?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep Ride'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Cancel Ride',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     setState(() => _isBusy = true);
     final ok = await DirectRideService.cancel(_ride.id);
     if (!mounted) return;
