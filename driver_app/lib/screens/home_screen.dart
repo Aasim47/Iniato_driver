@@ -16,6 +16,7 @@ import '../widgets/iniato_button.dart';
 import '../widgets/iniato_components.dart';
 import '../widgets/payment_collect_sheet.dart' show formatInr;
 import '../widgets/status_toggle.dart';
+import 'active_route_screen.dart';
 import 'create_route_screen.dart';
 import 'direct_ride_screen.dart';
 import 'dues_screen.dart';
@@ -48,6 +49,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Timer? _directPollTimer;
   List<DirectRide> _availableDirectRides = [];
   bool _isActingOnDirect = false;
+  RouteModel? _activeRoute;
+  DirectRide? _activeDirectRide;
 
   @override
   void initState() {
@@ -177,8 +180,17 @@ class _HomeScreenState extends State<HomeScreen> {
         (s, d) => s + d.passengerCount,
       );
 
+      final activeRoutes =
+          routes.where((r) => r.status == 'ACTIVE').toList();
+      final activeDirects = directRides
+          .where((d) => d.status == 'ACCEPTED' || d.status == 'STARTED')
+          .toList();
+
       if (mounted) {
         setState(() {
+          _activeRoute = activeRoutes.isNotEmpty ? activeRoutes.first : null;
+          _activeDirectRide =
+              activeDirects.isNotEmpty ? activeDirects.first : null;
           _todayEarnings = routeEarnings + directEarnings;
           _todayRoutesCount = todayRoutes.length + todayDirect.length;
           _todayPassengersCount = routePassengers + directPassengers;
@@ -392,93 +404,160 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                 ),
 
-                // Floating White Earnings Summary Card
+                // Stacked Floating Top Cards (prevents overlap on any screen size)
                 Positioned(
                   top: 14,
                   left: 16,
                   right: 16,
-                  child: _IniatoEarningsSummaryCard(
-                    loaded: _statsLoaded,
-                    unavailable: _statsUnavailable,
-                    earnings: _todayEarnings,
-                    routesCount: _todayRoutesCount,
-                    passengersCount: _todayPassengersCount,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _IniatoEarningsSummaryCard(
+                        loaded: _statsLoaded,
+                        unavailable: _statsUnavailable,
+                        earnings: _todayEarnings,
+                        routesCount: _todayRoutesCount,
+                        passengersCount: _todayPassengersCount,
+                      ),
+                      if (_profile?.duesBlocked == true) ...[
+                        const SizedBox(height: 10),
+                        GestureDetector(
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => const DuesScreen(),
+                              ),
+                            ).then((_) => _loadProfile());
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: IniatoColors.softError,
+                              borderRadius: BorderRadius.circular(
+                                IniatoRadius.card,
+                              ),
+                              border: Border.all(
+                                color: IniatoColors.error,
+                                width: 1.2,
+                              ),
+                              boxShadow: IniatoShadows.floating,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.block_rounded,
+                                  color: IniatoColors.error,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    'Dues ${formatInr(_profile!.duesBalance)} reached limit. Tap to pay & go online.',
+                                    style: IniatoTypography.caption.copyWith(
+                                      color: IniatoColors.error,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: IniatoColors.error,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_activeDirectRide != null ||
+                          _activeRoute != null) ...[
+                        const SizedBox(height: 10),
+                        GestureDetector(
+                          onTap: () async {
+                            if (_activeDirectRide != null) {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => DriverDirectRideScreen(
+                                    ride: _activeDirectRide!,
+                                  ),
+                                ),
+                              );
+                            } else if (_activeRoute != null) {
+                              await Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (_) => ActiveRouteScreen(
+                                    route: _activeRoute!,
+                                    driverId: _profile?.userId,
+                                  ),
+                                ),
+                              );
+                            }
+                            if (mounted) {
+                              _loadTodayStats();
+                              _pollDirectRides();
+                            }
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: IniatoColors.primaryGreen,
+                              borderRadius: BorderRadius.circular(
+                                IniatoRadius.card,
+                              ),
+                              boxShadow: IniatoShadows.floating,
+                            ),
+                            child: Row(
+                              children: [
+                                const Icon(
+                                  Icons.navigation_rounded,
+                                  color: Colors.white,
+                                  size: 20,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    _activeDirectRide != null
+                                        ? 'Active Reserve ride — tap to resume'
+                                        : 'Active Pool route — tap to resume',
+                                    style: IniatoTypography.caption.copyWith(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                const Icon(
+                                  Icons.chevron_right_rounded,
+                                  color: Colors.white,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (_isOnline &&
+                          _profile?.duesBlocked != true &&
+                          _availableDirectRides.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        _DirectRideRequestCard(
+                          ride: _availableDirectRides.first,
+                          isBusy: _isActingOnDirect,
+                          onAccept: () =>
+                              _acceptDirectRide(_availableDirectRides.first),
+                          onDecline: () =>
+                              _declineDirectRide(_availableDirectRides.first),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-
-                // Dues Blocked Banner (shown when balance >= threshold)
-                if (_profile?.duesBlocked == true)
-                  Positioned(
-                    top: 118,
-                    left: 16,
-                    right: 16,
-                    child: GestureDetector(
-                      onTap: () {
-                        Navigator.push(
-                          context,
-                          MaterialPageRoute(builder: (_) => const DuesScreen()),
-                        ).then((_) => _loadProfile());
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
-                        ),
-                        decoration: BoxDecoration(
-                          color: IniatoColors.softError,
-                          borderRadius: BorderRadius.circular(
-                            IniatoRadius.card,
-                          ),
-                          border: Border.all(
-                            color: IniatoColors.error,
-                            width: 1.2,
-                          ),
-                          boxShadow: IniatoShadows.floating,
-                        ),
-                        child: Row(
-                          children: [
-                            const Icon(
-                              Icons.block_rounded,
-                              color: IniatoColors.error,
-                              size: 20,
-                            ),
-                            const SizedBox(width: 10),
-                            Expanded(
-                              child: Text(
-                                'Dues ${formatInr(_profile!.duesBalance)} reached limit. Tap to pay & go online.',
-                                style: IniatoTypography.caption.copyWith(
-                                  color: IniatoColors.error,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            const Icon(
-                              Icons.chevron_right_rounded,
-                              color: IniatoColors.error,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-
-                // Incoming Point-to-Point Ride Request Card
-                if (_isOnline &&
-                    _profile?.duesBlocked != true &&
-                    _availableDirectRides.isNotEmpty)
-                  Positioned(
-                    top: 118,
-                    left: 16,
-                    right: 16,
-                    child: _DirectRideRequestCard(
-                      ride: _availableDirectRides.first,
-                      isBusy: _isActingOnDirect,
-                      onAccept: () =>
-                          _acceptDirectRide(_availableDirectRides.first),
-                      onDecline: () =>
-                          _declineDirectRide(_availableDirectRides.first),
-                    ),
-                  ),
 
                 // Recenter button
                 Positioned(

@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as gl;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../config/api_config.dart';
 import '../config/design_system.dart';
 import '../config/map_style.dart';
@@ -38,6 +39,34 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
   Timer? _locationTimer;
   Timer? _wsReconnectTimer;
   bool _isBusy = false;
+  bool _markedArrived = false;
+
+  Future<void> _openNavigation(double lat, double lng) async {
+    final uri = Uri.parse(
+      'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng&travelmode=driving',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
+      );
+    }
+  }
+
+  Future<void> _markArrived() async {
+    final ok = await DirectRideService.markArrived(_ride.id);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _markedArrived = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Rider notified that you have arrived'),
+          backgroundColor: IniatoColors.primaryGreen,
+        ),
+      );
+    }
+  }
 
   @override
   void initState() {
@@ -474,11 +503,64 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
                   if (_ride.estimatedFare != null) ...[
                     const SizedBox(height: 12),
                     IniatoFareCard(
-                      label: 'Collect fare (Cash)',
-                      amountText: '₹${_ride.estimatedFare!.toStringAsFixed(0)}',
+                      label: 'Collect fare (UPI QR / Cash)',
+                      amountText: formatInr(_ride.estimatedFare!),
                     ),
                   ],
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => isStarted
+                              ? _openNavigation(
+                                  _ride.destinationLat,
+                                  _ride.destinationLng,
+                                )
+                              : _openNavigation(
+                                  _ride.pickupLat,
+                                  _ride.pickupLng,
+                                ),
+                          icon: const Icon(Icons.navigation_rounded, size: 18),
+                          label: Text(
+                            isStarted ? 'Nav to drop' : 'Nav to pickup',
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: IniatoColors.primaryGreen,
+                            side: const BorderSide(
+                              color: IniatoColors.primaryGreen,
+                            ),
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                        ),
+                      ),
+                      if (!isStarted) ...[
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: _markedArrived ? null : _markArrived,
+                            icon: Icon(
+                              _markedArrived
+                                  ? Icons.check_circle_rounded
+                                  : Icons.where_to_vote_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              _markedArrived ? 'Notified' : "I've arrived",
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: IniatoColors.brandOrange,
+                              side: const BorderSide(
+                                color: IniatoColors.brandOrange,
+                              ),
+                              padding: const EdgeInsets.symmetric(vertical: 11),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   if (!isStarted) ...[
                     Row(
                       children: [

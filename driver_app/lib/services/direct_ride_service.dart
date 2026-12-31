@@ -49,6 +49,17 @@ class DirectRideService {
     return null;
   }
 
+  static Future<bool> markArrived(int rideId) async {
+    try {
+      final resp = await ApiService.post(
+        '/api/driver/direct-rides/$rideId/arrived',
+      );
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<DirectRide?> complete(int rideId) async {
     final resp = await ApiService.post(ApiConfig.directRideComplete(rideId));
     if (resp.statusCode == 200) {

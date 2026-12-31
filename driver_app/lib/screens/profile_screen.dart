@@ -406,7 +406,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       _buildInfoTile(
                         Icons.electric_rickshaw_outlined,
                         'Vehicle Type',
-                        (_profile?.vehicleType ?? 'AUTO_RICKSHAW').replaceAll(
+                        (_profile?.vehicleType ?? 'AUTO').replaceAll(
                           '_',
                           ' ',
                         ),

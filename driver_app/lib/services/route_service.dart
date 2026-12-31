@@ -132,6 +132,19 @@ class RouteService {
     }
   }
 
+  /// Notify waiting riders that the driver has arrived at pickup.
+  static Future<bool> markArrived(int rideId) async {
+    try {
+      final response = await ApiService.post(
+        '/api/rides/$rideId/arrived',
+        body: {},
+      );
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Push a live location update to the backend.
   static Future<void> updateLocation(
     int routeId,

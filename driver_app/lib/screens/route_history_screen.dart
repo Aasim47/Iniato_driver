@@ -463,7 +463,7 @@ class _RouteHistoryScreenState extends State<RouteHistoryScreen> {
                           ),
                         ),
                         Text(
-                          'earned',
+                          ride.status == 'COMPLETED' ? 'earned' : 'est. fare',
                           style: IniatoTypography.caption.copyWith(
                             fontSize: 10,
                             color: IniatoColors.primaryGreen,

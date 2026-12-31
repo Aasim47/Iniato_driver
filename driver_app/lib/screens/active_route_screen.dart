@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart' as gl;
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import '../config/api_config.dart';
 import '../config/design_system.dart';
 import '../config/map_style.dart';
@@ -47,6 +48,35 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   bool _isCompleting = false;
   bool _rideStarted = false;
   bool _routeDrawn = false;
+  bool _markedArrived = false;
+
+  Future<void> _openNavigation() async {
+    final uri = Uri.parse(
+      'https://www.google.com/maps/dir/?api=1&destination=${_route.destinationLat},${_route.destinationLng}&travelmode=driving',
+    );
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open Google Maps')),
+      );
+    }
+  }
+
+  Future<void> _markArrived() async {
+    if (_route.rideId == null) return;
+    final ok = await RouteService.markArrived(_route.rideId!);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _markedArrived = true);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Waiting riders notified of your arrival'),
+          backgroundColor: IniatoColors.primaryGreen,
+        ),
+      );
+    }
+  }
   final Set<int> _droppingPassengers = {};
 
   Map<String, dynamic>? _pendingRequest;
@@ -1036,7 +1066,57 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
                                 : null,
                           ),
                         ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _openNavigation,
+                              icon: const Icon(
+                                Icons.navigation_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Navigate'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: IniatoColors.primaryGreen,
+                                side: const BorderSide(
+                                  color: IniatoColors.primaryGreen,
+                                ),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 11,
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (!_rideStarted && _route.rideId != null) ...[
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                onPressed: _markedArrived ? null : _markArrived,
+                                icon: Icon(
+                                  _markedArrived
+                                      ? Icons.check_circle_rounded
+                                      : Icons.where_to_vote_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  _markedArrived ? 'Notified' : "I've arrived",
+                                ),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: IniatoColors.brandOrange,
+                                  side: const BorderSide(
+                                    color: IniatoColors.brandOrange,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 11,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 12),
 
                       if (!_rideStarted) ...[
                         IniatoButton(
