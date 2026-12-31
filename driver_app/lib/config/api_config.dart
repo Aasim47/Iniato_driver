@@ -37,6 +37,13 @@ class ApiConfig {
   static const String driverProfile = '/api/driver/profile';
   static const String driverStatus = '/api/driver/status';
 
+  // ─── Driver Dues & Earnings ─────────────────────────────────────────────
+  static const String driverDues = '/api/driver/dues';
+  static const String driverDuesTransactions = '/api/driver/dues/transactions';
+  static const String driverDuesPayOrder = '/api/driver/dues/pay-order';
+  static const String driverDuesVerify = '/api/driver/dues/verify';
+  static const String driverEarningsSummary = '/api/driver/earnings/summary';
+
   // ─── Routes ─────────────────────────────────────────────────────────────
   static const String createRoute = '/api/routes';
   static const String myRoutes = '/api/routes/my';

@@ -15,6 +15,7 @@ import '../services/location_service.dart';
 import '../services/websocket_service.dart';
 import '../widgets/iniato_button.dart';
 import '../widgets/iniato_components.dart';
+import '../widgets/payment_collect_sheet.dart';
 
 /// Driver Point-to-Point (Direct) Ride execution screen.
 class DriverDirectRideScreen extends StatefulWidget {
@@ -252,17 +253,28 @@ class _DriverDirectRideScreenState extends State<DriverDirectRideScreen> {
       final updated = await DirectRideService.complete(_ride.id);
       if (!mounted) return;
       if (updated != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              updated.estimatedFare != null
-                  ? 'Ride completed! Collect ₹${updated.estimatedFare!.toStringAsFixed(0)}'
-                  : 'Point-to-point ride completed!',
+        setState(() => _ride = updated);
+        final fare = updated.estimatedFare ?? 0.0;
+        if (fare > 0) {
+          await PaymentCollectSheet.show(
+            context,
+            amount: fare,
+            convenienceFee: updated.convenienceFee,
+            title: 'Collect payment',
+            subtitle: updated.passengerName ?? 'Point-to-point ride',
+            note: 'Iniato Direct Ride #${updated.id}',
+            driverName: updated.driverName,
+            upiId: updated.driverUpiId,
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Point-to-point ride completed!'),
+              backgroundColor: IniatoColors.primaryGreen,
             ),
-            backgroundColor: IniatoColors.primaryGreen,
-          ),
-        );
-        Navigator.pop(context, true);
+          );
+        }
+        if (mounted) Navigator.pop(context, true);
       } else {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Failed to complete ride')),

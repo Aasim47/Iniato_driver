@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -40,19 +41,50 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
   String _destLabel = '';
 
   List<Map<String, dynamic>> _searchResults = [];
+  Timer? _debounceTimer;
+  int _searchSeq = 0;
+  final Map<String, List<Map<String, dynamic>>> _queryCache = {};
 
   @override
   void dispose() {
+    _debounceTimer?.cancel();
     _destinationController.dispose();
     super.dispose();
   }
 
-  Future<void> _searchDestination(String query) async {
-    if (query.trim().length < 3) {
-      setState(() => _searchResults = []);
+  void _searchDestination(String query) {
+    _debounceTimer?.cancel();
+    final trimmed = query.trim();
+    if (trimmed.length < 3) {
+      setState(() {
+        _searchResults = [];
+        _isSearching = false;
+      });
       return;
     }
 
+    final cacheKey = trimmed.toLowerCase();
+    final cached = _queryCache[cacheKey];
+    if (cached != null) {
+      setState(() {
+        _searchResults = cached;
+        _isSearching = false;
+      });
+      return;
+    }
+
+    final seq = ++_searchSeq;
+    _debounceTimer = Timer(const Duration(milliseconds: 300), () {
+      _executeSearchDestination(trimmed, cacheKey, seq);
+    });
+  }
+
+  Future<void> _executeSearchDestination(
+    String query,
+    String cacheKey,
+    int seq,
+  ) async {
+    if (!mounted) return;
     setState(() => _isSearching = true);
     try {
       final placesUrl = Uri.parse(
@@ -94,11 +126,12 @@ class _CreateRouteScreenState extends State<CreateRouteScreen> {
         }
       }
 
-      if (mounted) {
-        setState(() => _searchResults = results);
-      }
+      if (!mounted || seq != _searchSeq) return;
+      if (_queryCache.length > 30) _queryCache.clear();
+      _queryCache[cacheKey] = results;
+      setState(() => _searchResults = results);
     } catch (_) {}
-    if (mounted) setState(() => _isSearching = false);
+    if (mounted && seq == _searchSeq) setState(() => _isSearching = false);
   }
 
   Future<void> _selectDestination(Map<String, dynamic> place) async {

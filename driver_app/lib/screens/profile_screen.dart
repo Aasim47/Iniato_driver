@@ -28,6 +28,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   final phoneController = TextEditingController();
   final vehicleController = TextEditingController();
   final licenseController = TextEditingController();
+  final upiController = TextEditingController();
   String _vehicleType = 'AUTO';
 
   static const _vehicleTypes = ['AUTO', 'BIKE', 'CAB'];
@@ -44,6 +45,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     phoneController.dispose();
     vehicleController.dispose();
     licenseController.dispose();
+    upiController.dispose();
     super.dispose();
   }
 
@@ -58,6 +60,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           phoneController.text = profile.phoneNumber;
           vehicleController.text = profile.vehicleRegistration;
           licenseController.text = profile.licenseNumber;
+          upiController.text = profile.upiId ?? '';
           _vehicleType = profile.vehicleType;
         });
       }
@@ -75,6 +78,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _saveProfile() async {
+    final upi = upiController.text.trim();
+    if (upi.isNotEmpty &&
+        !RegExp(r'^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}$').hasMatch(upi)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Enter a valid UPI ID (e.g. name@okaxis)'),
+        ),
+      );
+      return;
+    }
     setState(() => _isSaving = true);
     try {
       final updated = await DriverService.updateProfile(
@@ -82,6 +95,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         phoneNumber: phoneController.text.trim(),
         vehicleRegistration: vehicleController.text.trim(),
         licenseNumber: licenseController.text.trim(),
+        upiId: upi,
         vehicleType: _vehicleType,
       );
       if (mounted && updated != null) {
@@ -304,6 +318,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         icon: Icons.badge_outlined,
                       ),
                       const SizedBox(height: 14),
+                      IniatoTextField(
+                        controller: upiController,
+                        label: 'UPI ID (for rider QR payments)',
+                        icon: Icons.qr_code_2_rounded,
+                      ),
+                      const SizedBox(height: 14),
                       DropdownButtonFormField<String>(
                         value: _vehicleType,
                         style: IniatoTypography.body,
@@ -365,6 +385,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                     _profile?.vehicleRegistration ?? '';
                                 licenseController.text =
                                     _profile?.licenseNumber ?? '';
+                                upiController.text = _profile?.upiId ?? '';
                                 _vehicleType =
                                     _profile?.vehicleType ?? 'AUTO';
                               },
@@ -399,6 +420,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         Icons.badge_outlined,
                         'Driving License',
                         _profile?.licenseNumber ?? '',
+                      ),
+                      _buildInfoTile(
+                        Icons.qr_code_2_rounded,
+                        'UPI ID (QR payments)',
+                        (_profile?.upiId != null && _profile!.upiId!.isNotEmpty)
+                            ? _profile!.upiId!
+                            : 'Not set — tap Edit to enable QR',
                       ),
                       if ((_profile?.ratingCount ?? 0) > 0)
                         Container(

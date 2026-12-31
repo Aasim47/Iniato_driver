@@ -14,9 +14,11 @@ import '../services/location_service.dart';
 import '../services/route_service.dart';
 import '../widgets/iniato_button.dart';
 import '../widgets/iniato_components.dart';
+import '../widgets/payment_collect_sheet.dart' show formatInr;
 import '../widgets/status_toggle.dart';
 import 'create_route_screen.dart';
 import 'direct_ride_screen.dart';
+import 'dues_screen.dart';
 
 /// Driver dashboard — Concept C (03-rides-and-driver.png right).
 class HomeScreen extends StatefulWidget {
@@ -222,11 +224,43 @@ class _HomeScreenState extends State<HomeScreen> {
     } catch (e) {
       if (mounted) {
         final msg = e.toString().replaceFirst('Exception: ', '');
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(msg.isNotEmpty ? msg : 'Failed to update status'),
-          ),
-        );
+        if (msg.toLowerCase().contains('dues')) {
+          await showDialog<void>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: const Text('Clear platform dues'),
+              content: Text(msg),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx),
+                  child: const Text('Later'),
+                ),
+                ElevatedButton(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const DuesScreen()),
+                    ).then((_) => _loadProfile());
+                  },
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: IniatoColors.primaryGreen,
+                  ),
+                  child: const Text(
+                    'Pay Dues',
+                    style: TextStyle(color: Colors.white),
+                  ),
+                ),
+              ],
+            ),
+          );
+        } else {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(msg.isNotEmpty ? msg : 'Failed to update status'),
+            ),
+          );
+        }
       }
     } finally {
       if (mounted) setState(() => _isTogglingStatus = false);
@@ -372,8 +406,66 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
 
+                // Dues Blocked Banner (shown when balance >= threshold)
+                if (_profile?.duesBlocked == true)
+                  Positioned(
+                    top: 118,
+                    left: 16,
+                    right: 16,
+                    child: GestureDetector(
+                      onTap: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(builder: (_) => const DuesScreen()),
+                        ).then((_) => _loadProfile());
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 12,
+                        ),
+                        decoration: BoxDecoration(
+                          color: IniatoColors.softError,
+                          borderRadius: BorderRadius.circular(
+                            IniatoRadius.card,
+                          ),
+                          border: Border.all(
+                            color: IniatoColors.error,
+                            width: 1.2,
+                          ),
+                          boxShadow: IniatoShadows.floating,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.block_rounded,
+                              color: IniatoColors.error,
+                              size: 20,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Dues ${formatInr(_profile!.duesBalance)} reached limit. Tap to pay & go online.',
+                                style: IniatoTypography.caption.copyWith(
+                                  color: IniatoColors.error,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            const Icon(
+                              Icons.chevron_right_rounded,
+                              color: IniatoColors.error,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
                 // Incoming Point-to-Point Ride Request Card
-                if (_isOnline && _availableDirectRides.isNotEmpty)
+                if (_isOnline &&
+                    _profile?.duesBlocked != true &&
+                    _availableDirectRides.isNotEmpty)
                   Positioned(
                     top: 118,
                     left: 16,

@@ -20,6 +20,7 @@ class DriverService {
     required String phoneNumber,
     required String vehicleRegistration,
     required String licenseNumber,
+    String? upiId,
     String vehicleType = 'AUTO',
   }) async {
     final response = await ApiService.put(
@@ -29,6 +30,7 @@ class DriverService {
         'phoneNumber': phoneNumber,
         'vehicleRegistration': vehicleRegistration,
         'licenseNumber': licenseNumber,
+        if (upiId != null) 'upiId': upiId,
         'vehicleType': vehicleType,
       },
     );

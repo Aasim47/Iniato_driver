@@ -26,6 +26,7 @@ class _RouteHistoryScreenState extends State<RouteHistoryScreen> {
   int? _driverId;
 
   final Map<String, String> _placeCache = {};
+  final Set<String> _inFlightGeocodes = {};
 
   @override
   void initState() {
@@ -87,21 +88,33 @@ class _RouteHistoryScreenState extends State<RouteHistoryScreen> {
   }
 
   Future<void> _geocodeMissingAddresses() async {
+    final pending = <Future<void>>[];
     for (final r in _routes) {
-      if (r.originAddress == null) _geocodePoint(r.originLat, r.originLng);
-      if (r.destinationAddress == null) {
-        _geocodePoint(r.destinationLat, r.destinationLng);
+      if (r.originAddress == null) {
+        pending.add(_geocodePoint(r.originLat, r.originLng));
       }
+      if (r.destinationAddress == null) {
+        pending.add(_geocodePoint(r.destinationLat, r.destinationLng));
+      }
+    }
+    if (pending.isNotEmpty) {
+      // Wait for all unique addresses and trigger one setState instead of N.
+      await Future.wait(pending);
+      if (mounted) setState(() {});
     }
   }
 
   Future<void> _geocodePoint(double lat, double lng) async {
     final key = '${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}';
-    if (_placeCache.containsKey(key)) return;
+    if (_placeCache.containsKey(key) || _inFlightGeocodes.contains(key)) return;
+    _inFlightGeocodes.add(key);
     try {
       final name = await RouteService.reverseGeocode(lat, lng);
-      if (mounted) setState(() => _placeCache[key] = name);
-    } catch (_) {}
+      _placeCache[key] = name;
+    } catch (_) {
+    } finally {
+      _inFlightGeocodes.remove(key);
+    }
   }
 
   String _placeName(double lat, double lng, String? stored) {

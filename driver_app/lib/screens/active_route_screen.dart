@@ -12,12 +12,14 @@ import '../config/map_style.dart';
 import '../config/theme.dart';
 import '../models/route_model.dart';
 import '../models/ride.dart';
+import '../services/driver_service.dart';
 import '../services/location_service.dart';
 import '../services/route_service.dart';
 import '../services/websocket_service.dart';
 import '../widgets/iniato_button.dart';
 import '../widgets/iniato_components.dart';
 import '../widgets/passenger_card.dart';
+import '../widgets/payment_collect_sheet.dart';
 
 /// Live route tracking — shows map, passenger list, and route controls.
 class ActiveRouteScreen extends StatefulWidget {
@@ -44,6 +46,7 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   bool _isStarting = false;
   bool _isCompleting = false;
   bool _rideStarted = false;
+  bool _routeDrawn = false;
   final Set<int> _droppingPassengers = {};
 
   Map<String, dynamic>? _pendingRequest;
@@ -93,12 +96,16 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
     _locationUpdateTimer?.cancel();
     _locationUpdateTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (_currentPosition != null) {
-        _sendLocationUpdate(_currentPosition!);
-        RouteService.updateLocation(
-          _route.routeId,
-          _currentPosition!.latitude,
-          _currentPosition!.longitude,
-        );
+        if (_wsService.isConnected) {
+          _sendLocationUpdate(_currentPosition!);
+        } else {
+          // Only fall back to REST when the WebSocket is disconnected.
+          RouteService.updateLocation(
+            _route.routeId,
+            _currentPosition!.latitude,
+            _currentPosition!.longitude,
+          );
+        }
       }
     });
   }
@@ -477,21 +484,32 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
 
   Future<void> _confirmCashPayment(RidePassenger passenger) async {
     if (passenger.passengerId == null || _route.rideId == null) return;
-    try {
-      final success = await RouteService.confirmCashPayment(
+    final profile = await DriverService.getProfile();
+    if (!mounted) return;
+    final fare = passenger.fareShare ?? 0.0;
+    final paid = await PaymentCollectSheet.show(
+      context,
+      amount: fare,
+      title: 'Collect payment',
+      subtitle: passenger.name ?? passenger.phone ?? 'Passenger',
+      note: 'Iniato Ride #${_route.rideId}',
+      driverName: profile?.fullName,
+      upiId: profile?.upiId,
+      onConfirmCash: () => RouteService.confirmCashPayment(
         _route.rideId!,
         passenger.passengerId!,
-      );
-      if (mounted && success) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Cash confirmed for ${passenger.name ?? "passenger"}',
-            ),
+      ),
+    );
+    if (mounted && paid == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Payment confirmed for ${passenger.name ?? "passenger"}',
           ),
-        );
-      }
-    } catch (_) {}
+          backgroundColor: IniatoColors.primaryGreen,
+        ),
+      );
+    }
   }
 
   void _onMapCreated(GoogleMapController controller) {
@@ -526,6 +544,8 @@ class _ActiveRouteScreenState extends State<ActiveRouteScreen> {
   }
 
   Future<void> _drawRoutePolyline() async {
+    if (_routeDrawn) return;
+    _routeDrawn = true;
     List<LatLng> points = [];
     try {
       final url = Uri.parse(

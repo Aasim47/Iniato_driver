@@ -80,7 +80,8 @@ class RidePassenger {
   final String? phone;
   final String? pickupLocation;
   final String? dropLocation;
-  final String status; // WAITING, PICKED_UP, DROPPED_OFF
+  final String status; // PENDING, CONFIRMED, DROPPED, COMPLETED
+  final double? fareShare;
 
   RidePassenger({
     this.passengerId,
@@ -89,6 +90,7 @@ class RidePassenger {
     this.pickupLocation,
     this.dropLocation,
     required this.status,
+    this.fareShare,
   });
 
   factory RidePassenger.fromJson(Map<String, dynamic> json) {
@@ -99,6 +101,7 @@ class RidePassenger {
       pickupLocation: json['pickupLocation'],
       dropLocation: json['dropLocation'],
       status: json['status'] ?? 'WAITING',
+      fareShare: (json['fareShare'] as num?)?.toDouble(),
     );
   }
 }

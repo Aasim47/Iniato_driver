@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 import '../config/design_system.dart';
 import '../models/direct_ride.dart';
+import '../models/dues.dart';
 import '../models/route_model.dart';
 import '../services/direct_ride_service.dart';
+import '../services/dues_service.dart';
 import '../services/route_service.dart';
 import '../widgets/iniato_components.dart';
+import '../widgets/payment_collect_sheet.dart' show formatInr;
+import 'dues_screen.dart';
 
 /// Earnings dashboard — Concept C.
 class EarningsScreen extends StatefulWidget {
@@ -16,33 +20,41 @@ class EarningsScreen extends StatefulWidget {
 
 class _EarningsScreenState extends State<EarningsScreen> {
   bool _isLoading = true;
+  bool _hasError = false;
   List<RouteModel> _completedRoutes = [];
   List<DirectRide> _completedDirectRides = [];
+  EarningsSummary? _todaySummary;
+  EarningsSummary? _weekSummary;
+  EarningsSummary? _monthSummary;
+  DuesStatus? _dues;
 
-  double get _todayEarnings => _earningsFor(DateTime.now());
-  double get _weekEarnings {
+  double get _todayEarnings => _todaySummary?.net ?? _earningsFor(DateTime.now());
+  double get _todayGross =>
+      _todaySummary?.gross ?? _earningsFor(DateTime.now());
+  double get _todayFee => _todaySummary?.platformFee ?? 0.0;
+  double get _weekEarnings => _weekSummary?.net ?? _fallbackWeekEarnings();
+  double get _monthEarnings => _monthSummary?.net ?? _fallbackMonthEarnings();
+
+  double _fallbackWeekEarnings() {
     final now = DateTime.now();
     final weekAgo = now.subtract(const Duration(days: 7));
     final routeSum = _completedRoutes
         .where(
-          (r) =>
-              r.completedAt != null &&
-              r.completedAt!.isAfter(weekAgo) &&
-              r.completedAt!.isBefore(now),
+          (r) => r.completedAt != null && r.completedAt!.isAfter(weekAgo),
         )
         .fold(0.0, (sum, r) => sum + r.earnings);
     final directSum = _completedDirectRides
         .where((d) {
           final dt = d.endTime ?? d.requestedTime;
-          return dt != null && dt.isAfter(weekAgo) && dt.isBefore(now);
+          return dt != null && dt.isAfter(weekAgo);
         })
         .fold(0.0, (sum, d) => sum + (d.estimatedFare ?? 0.0));
     return routeSum + directSum;
   }
 
-  double get _monthEarnings {
+  double _fallbackMonthEarnings() {
     final now = DateTime.now();
-    final monthAgo = DateTime(now.year, now.month - 1, now.day);
+    final monthAgo = now.subtract(const Duration(days: 30));
     final routeSum = _completedRoutes
         .where((r) => r.completedAt != null && r.completedAt!.isAfter(monthAgo))
         .fold(0.0, (sum, r) => sum + r.earnings);
@@ -56,6 +68,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
   }
 
   int get _todayTrips {
+    if (_todaySummary != null) return _todaySummary!.rideCount;
     final now = DateTime.now();
     final routeCount = _completedRoutes
         .where((r) => r.completedAt != null && _isSameDay(r.completedAt!, now))
@@ -92,11 +105,25 @@ class _EarningsScreenState extends State<EarningsScreen> {
   }
 
   Future<void> _loadRoutes() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _hasError = false;
+    });
     try {
+      final now = DateTime.now();
       final results = await Future.wait([
         RouteService.getMyRoutes(),
         DirectRideService.getMyRides(),
+        DuesService.getEarningsSummary(from: now, to: now),
+        DuesService.getEarningsSummary(
+          from: now.subtract(const Duration(days: 6)),
+          to: now,
+        ),
+        DuesService.getEarningsSummary(
+          from: now.subtract(const Duration(days: 29)),
+          to: now,
+        ),
+        DuesService.getStatus(),
       ]);
       final routes = results[0] as List<RouteModel>;
       final directRides = results[1] as List<DirectRide>;
@@ -106,12 +133,29 @@ class _EarningsScreenState extends State<EarningsScreen> {
               routes.where((r) => r.status == 'COMPLETED').toList();
           _completedDirectRides =
               directRides.where((d) => d.status == 'COMPLETED').toList();
+          _todaySummary = results[2] as EarningsSummary?;
+          _weekSummary = results[3] as EarningsSummary?;
+          _monthSummary = results[4] as EarningsSummary?;
+          _dues = results[5] as DuesStatus?;
           _isLoading = false;
         });
       }
     } catch (_) {
-      if (mounted) setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() {
+          _hasError = true;
+          _isLoading = false;
+        });
+      }
     }
+  }
+
+  Future<void> _openDues() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => const DuesScreen()),
+    );
+    if (mounted) _loadRoutes();
   }
 
   @override
@@ -160,6 +204,149 @@ class _EarningsScreenState extends State<EarningsScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (_hasError)
+                              Container(
+                                width: double.infinity,
+                                margin: const EdgeInsets.only(bottom: 14),
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  color: IniatoColors.softError,
+                                  borderRadius: BorderRadius.circular(
+                                    IniatoRadius.sm,
+                                  ),
+                                ),
+                                child: Text(
+                                  'Could not refresh earnings. Pull down to retry.',
+                                  style: IniatoTypography.caption.copyWith(
+                                    color: IniatoColors.error,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+
+                            // Platform Dues Card
+                            if (_dues != null) ...[
+                              GestureDetector(
+                                onTap: _openDues,
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(16),
+                                  decoration: BoxDecoration(
+                                    color: _dues!.blocked
+                                        ? IniatoColors.softError
+                                        : Colors.white,
+                                    borderRadius: BorderRadius.circular(
+                                      IniatoRadius.card,
+                                    ),
+                                    border: Border.all(
+                                      color: _dues!.blocked
+                                          ? IniatoColors.error
+                                          : IniatoColors.border,
+                                      width: _dues!.blocked ? 1.5 : 1,
+                                    ),
+                                    boxShadow: IniatoShadows.card,
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Icon(
+                                                _dues!.blocked
+                                                    ? Icons.block_rounded
+                                                    : Icons
+                                                          .account_balance_wallet_outlined,
+                                                size: 20,
+                                                color: _dues!.blocked
+                                                    ? IniatoColors.error
+                                                    : IniatoColors.primaryGreen,
+                                              ),
+                                              const SizedBox(width: 8),
+                                              Text(
+                                                _dues!.blocked
+                                                    ? 'Dues limit reached'
+                                                    : 'Platform dues',
+                                                style: IniatoTypography
+                                                    .cardHeading
+                                                    .copyWith(
+                                                      color: _dues!.blocked
+                                                          ? IniatoColors.error
+                                                          : IniatoColors
+                                                                .textPrimary,
+                                                    ),
+                                              ),
+                                            ],
+                                          ),
+                                          Text(
+                                            '${formatInr(_dues!.balance)} / ${formatInr(_dues!.threshold)}',
+                                            style: IniatoTypography.body
+                                                .copyWith(
+                                                  fontWeight: FontWeight.w800,
+                                                  color: _dues!.blocked
+                                                      ? IniatoColors.error
+                                                      : IniatoColors
+                                                            .primaryGreen,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 10),
+                                      ClipRRect(
+                                        borderRadius: BorderRadius.circular(6),
+                                        child: LinearProgressIndicator(
+                                          value: _dues!.progress,
+                                          minHeight: 8,
+                                          backgroundColor:
+                                              IniatoColors.lightMint,
+                                          valueColor: AlwaysStoppedAnimation(
+                                            _dues!.blocked
+                                                ? IniatoColors.error
+                                                : _dues!.progress >= 0.75
+                                                ? IniatoColors.brandOrange
+                                                : IniatoColors.primaryGreen,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              _dues!.blocked
+                                                  ? 'Clear dues to go online again'
+                                                  : 'Tap to view ledger or pay early',
+                                              style: IniatoTypography.caption,
+                                            ),
+                                          ),
+                                          Text(
+                                            _dues!.blocked
+                                                ? 'Pay now →'
+                                                : 'Details →',
+                                            style: IniatoTypography.caption
+                                                .copyWith(
+                                                  color: _dues!.blocked
+                                                      ? IniatoColors.error
+                                                      : IniatoColors
+                                                            .primaryGreen,
+                                                  fontWeight: FontWeight.w800,
+                                                ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+
                             // Today's summary card
                             Container(
                               width: double.infinity,
@@ -178,7 +365,7 @@ class _EarningsScreenState extends State<EarningsScreen> {
                               child: Column(
                                 children: [
                                   Text(
-                                    "Today's gross earnings",
+                                    "Today's net earnings",
                                     style: IniatoTypography.secondary.copyWith(
                                       color: IniatoColors.primaryGreen,
                                       fontWeight: FontWeight.w600,
@@ -186,11 +373,21 @@ class _EarningsScreenState extends State<EarningsScreen> {
                                   ),
                                   const SizedBox(height: 6),
                                   Text(
-                                    '₹${_todayEarnings.toStringAsFixed(0)}',
+                                    formatInr(_todayEarnings),
                                     style: IniatoTypography.fareLarge.copyWith(
                                       fontSize: 40,
                                     ),
                                   ),
+                                  if (_todaySummary != null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Collected ${formatInr(_todayGross)} · Fee ${formatInr(_todayFee)}',
+                                      style: IniatoTypography.caption.copyWith(
+                                        color: IniatoColors.textSecondary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
                                   const SizedBox(height: 16),
                                   const Divider(
                                     height: 1,
